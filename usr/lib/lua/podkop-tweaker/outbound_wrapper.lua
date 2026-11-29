@@ -5,14 +5,41 @@ local L = require("podkop-tweaker.lib")
 local J = require("luci.jsonc")
 local M = {}
 local option = "outbound_wrapper_v1"
-local mask = {tcp={{type="fragment",packets="1-1",length="100-200",max_split="2"},
-    {type="fragment",packets="tlshello",length="11-24",delay="0"}}}
-local function equal(a,b)
+-- In engine 1.14.6-r30 the first mask sees the write first. Keep one catalog
+-- for the generator, inventory matching and the read-only LuCI preview.
+local default_preset = "podkop-engine"
+-- luci.jsonc serializes repeated table references as null, even across presets.
+local function xray_first_write()
+    return {type="fragment", packets="1-1", lengths={"114","1"}, delays={"1"}, max_split="11"}
+end
+local mask_presets = {
+    [default_preset] = {tcp={
+        {type="fragment", packets="tlshello", length="11-24", delay="0"},
+        {type="fragment", packets="1-1", length="100-200", max_split="2"}
+    }},
+    ["tlshello-0-len"] = {tcp={
+        {type="fragment", packets="tlshello", lengths={"0","104","1"}, delays={"0"}, max_split="0"},
+        xray_first_write()
+    }},
+    ["tlshello-6-98"] = {tcp={
+        {type="fragment", packets="tlshello", lengths={"6","98","1"}, delays={"0"}, max_split="0"},
+        xray_first_write()
+    }}
+}
+local function equal(a,b,mask_numbers)
+    -- The engine accepts both a number and its decimal string for a fixed range.
+    if mask_numbers and type(a)=="number" and type(b)=="string" then return tostring(a)==b end
     if type(a) ~= type(b) then return false end
     if type(a) ~= "table" then return a == b end
-    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k,v in pairs(a) do if not equal(v,b[k],mask_numbers) then return false end end
     for k in pairs(b) do if a[k] == nil then return false end end
     return true
+end
+local function identify_mask(mask)
+    if type(mask)~="table" then return nil end
+    for name,profile in pairs(mask_presets) do
+        if equal(mask,profile,true) then return name end
+    end
 end
 local function decode(v)
     return (v:gsub("%%(%x%x)", function(x) return string.char(tonumber(x,16)) end))
@@ -26,9 +53,15 @@ local function settings(uci)
     assert(type(cfg[option])=="string" and #cfg[option]<=65536,"Invalid wrapper settings")
     local p=assert(J.parse(cfg[option]),"Invalid wrapper settings JSON")
     assert(type(p)=="table" and type(p.rules)=="table","Invalid wrapper rules")
-    for id,mode in pairs(p.rules) do
-        assert(type(id)=="string" and #id<=512 and (mode=="fragment" or mode=="mask"),"Invalid saved selection")
+    -- Expand 4.15's shared preset on the decoded copy. A read never commits.
+    local legacy=p.mask_preset
+    if legacy==nil then legacy=default_preset end
+    assert(mask_presets[legacy],"Unknown saved FinalMask preset")
+    for id,rule in pairs(p.rules) do
+        if rule=="mask" then rule=legacy; p.rules[id]=rule end
+        assert(type(id)=="string" and #id<=512 and (rule=="fragment" or mask_presets[rule]),"Invalid saved selection")
     end
+    p.mask_preset=nil
     assert(type(p.tcp)=="boolean" and type(p.record)=="boolean" and type(p.delay)=="string" and
         #p.delay<=12 and (p.delay:match("^%d+ms$") or p.delay:match("^%d+s$")),"Invalid Fragment profile")
     return p
@@ -60,9 +93,12 @@ local function inventory(cfg, sections, p)
         local frag=tls.fragment==true or tls.record_fragment==true
         local matched=frag and (tls.fragment==true)==p.tcp and (tls.record_fragment==true)==p.record and
             (not p.tcp or tls.fragment_fallback_delay==p.delay)
+        local preset=identify_mask(o.finalmask)
+        local rule=p.rules[id]
+        local wanted=mask_presets[rule] and "mask" or rule
         rows[#rows+1]={id=id,section=sec,name=named and name or tag,tag=tag,
-            eligible=eligible==true, mask=o.finalmask~=nil, exact=equal(o.finalmask,mask),
-            fragment=frag, matches_fragment=matched, wanted=p.rules[id]}
+            eligible=eligible==true, mask=o.finalmask~=nil, preset=preset, exact=preset~=nil and preset==rule,
+            fragment=frag, matches_fragment=matched, wanted=wanted, saved_preset=wanted=="mask" and rule or nil}
         counts[id]=(counts[id] or 0)+1
     end
     for sec,v in pairs(sections) do
@@ -83,9 +119,10 @@ local function inventory(cfg, sections, p)
     for _,r in ipairs(rows) do
         if counts[r.id]~=1 then r.eligible=false end
     end
-    for id,mode in pairs(p.rules) do
+    for id,rule in pairs(p.rules) do
         if not counts[id] then rows[#rows+1]={id=id,section=id:match("^([^:]+)") or "Missing",
-            name=id:match(":(.*)$") or id,tag="",eligible=false,missing=true,wanted=mode} end
+            name=id:match(":(.*)$") or id,tag="",eligible=false,missing=true,
+            wanted=mask_presets[rule] and "mask" or rule,saved_preset=mask_presets[rule] and rule or nil} end
     end
     table.sort(rows,function(a,b) return a.section<b.section or (a.section==b.section and a.tag<b.tag) end)
     return rows
@@ -112,14 +149,16 @@ local function snapshot(path)
 end
 local function summary(rows,p,mode,ready)
     local applied,selected,temporary,bad=0,0,0,0
-    for id,v in pairs(p.rules) do if v==mode then selected=selected+1 end end
+    for _,rule in pairs(p.rules) do
+        if rule==mode or (mode=="mask" and mask_presets[rule]) then selected=selected+1 end
+    end
     for _,r in ipairs(rows) do
         local present=(mode=="mask" and r.mask) or (mode=="fragment" and r.fragment)
         if r.wanted==mode then
             if r.eligible and ((mode=="mask" and r.exact and not r.fragment) or
                 (mode=="fragment" and r.matches_fragment and not r.mask)) then applied=applied+1 end
         elseif present then temporary=temporary+1 end
-        if present and ((r.mask and r.fragment) or (mode=="mask" and not r.exact)) then bad=bad+1 end
+        if present and ((r.mask and r.fragment) or (mode=="mask" and not r.preset)) then bad=bad+1 end
     end
     local state="OFF"
     if bad>0 or applied~=selected or (selected>0 and not ready) then state="ERROR"
@@ -131,16 +170,16 @@ local function view()
     local rows,p=snapshot()
     local ready=H.status()
     -- Stable snapshot for stale-tab protection, not an authentication credential.
-    local facts={tostring(ready),tostring(p.tcp),tostring(p.record),p.delay}
+    local facts={"per-node",tostring(ready),tostring(p.tcp),tostring(p.record),p.delay}
     for _,r in ipairs(rows) do
-        facts[#facts+1]=J.stringify({r.id,r.tag,r.wanted or "",r.eligible,r.mask or false,r.exact or false,
+        facts[#facts+1]=J.stringify({r.id,r.tag,p.rules[r.id] or "",r.eligible,r.mask or false,r.preset or "",
             r.fragment or false,r.matches_fragment or false})
     end
     local hash=7
     for i=1,#facts do for j=1,#facts[i] do hash=(hash*131+facts[i]:byte(j))%2147483647 end end
     return {rows=rows,count=#rows,revision=tostring(hash),ready=ready,
         fragment=summary(rows,p,"fragment",ready),mask=summary(rows,p,"mask",ready),
-        tcp=p.tcp,record=p.record,delay=p.delay},p
+        tcp=p.tcp,record=p.record,delay=p.delay,mask_presets=mask_presets,per_node=true},p
 end
 local function guarded(fn,...)
     local ok,result=pcall(fn,...)
@@ -148,40 +187,71 @@ local function guarded(fn,...)
 end
 function M.status() return guarded(view) end
 function M.repair() return guarded(H.install) end
+local function check_mask_engine()
+    local ok,output=S.exec_bounded("sing-box version")
+    local version=ok and output:match("^sing%-box version (%S+)")
+    assert(L.parse_engine_version(version) and not L.engine_version_lt(version,"1.14.6-r30"),
+        "Enabling FinalMask requires podkop-engine 1.14.6-r30 or newer")
+    local features=output:match("\nFeatures:[ \t]*([^\r\n]*)") or ""
+    assert((","..features:gsub("%s","")..","):find(",dialer.finalmask,",1,true),
+        "Installed engine does not advertise dialer.finalmask")
+end
+local function set_masks(req,p,available)
+    assert(type(req.changes)=="table" and next(req.changes) and req.ids==nil,
+        "Expected per-node changes; reopen FinalMask settings")
+    local enabling=false
+    for id,choice in pairs(req.changes) do
+        local node=available[id]
+        assert(node and (choice=="off" or mask_presets[choice]),"Invalid node or FinalMask preset")
+        if choice=="off" then
+            assert(node.wanted=="mask","No FinalMask assignment to remove")
+            p.rules[id]=nil
+        else
+            assert(node.eligible and not (node.mask and not node.preset),"Unavailable node or custom mask")
+            assert(node.wanted~="fragment" and not node.fragment or req.replace==true,"Explicit mode replacement required")
+            p.rules[id]=choice
+            enabling=true
+        end
+    end
+    if enabling then check_mask_engine() end
+end
+
+local function set_fragment(req,p,available)
+    assert(type(req.ids)=="table","Invalid Fragment selection")
+    local chosen={}
+    for i,id in pairs(req.ids) do
+        local r=available[id]
+        assert(type(i)=="number" and i>=1 and i<=#req.ids and not chosen[id] and r and
+            (r.eligible or r.wanted=="fragment"),"Invalid or unavailable selection")
+        assert(not (r.mask and not r.preset),"Existing custom mask cannot be replaced")
+        assert(not r.mask and r.wanted~="mask" or req.replace==true,"Explicit mode replacement required")
+        chosen[id]=true
+    end
+    assert(type(req.tcp)=="boolean" and type(req.record)=="boolean" and
+        (not next(chosen) or req.tcp or req.record),"Choose a fragmentation method")
+    assert(type(req.delay)=="string" and #req.delay<=12 and
+        (req.delay:match("^%d+ms$") or req.delay:match("^%d+s$")),"Invalid fallback delay")
+    p.tcp,p.record,p.delay=req.tcp,req.record,req.delay
+    for id,rule in pairs(p.rules) do if rule=="fragment" and not chosen[id] then p.rules[id]=nil end end
+    for id in pairs(chosen) do p.rules[id]="fragment" end
+end
+
 local function save(raw)
     assert(type(raw)=="string" and #raw<65536,"Invalid selection")
     local req=assert(J.parse(raw),"Invalid selection JSON")
     local mode=req.mode
-    assert((mode=="mask" or mode=="fragment") and type(req.ids)=="table","Invalid mode or selection")
+    assert(mode=="mask" or mode=="fragment","Invalid mode")
     local result,err,uncertain=S.with_lock("podkop",function()
         local changed,why=S.with_lock("tweaker",function()
             local v,p=view()
             assert(v.ready and v.revision==req.revision,"Wrapper or inventory changed; reopen settings")
-            local chosen,available={},{}
+            local available={}
             for _,r in ipairs(v.rows) do available[r.id]=r end
-            for i,id in pairs(req.ids) do
-                local r=available[id]
-                assert(type(i)=="number" and i>=1 and i<=#req.ids and not chosen[id] and r and
-                    (r.eligible or r.wanted==mode),"Invalid or unavailable selection")
-                assert(not (r.mask and not r.exact),"Existing custom mask cannot be replaced")
-                if (r.wanted and r.wanted~=mode) or (mode=="mask" and r.fragment) or
-                    (mode=="fragment" and r.mask) then assert(req.replace==true,"Explicit mode replacement required") end
-                chosen[id]=true
-            end
-            if mode=="fragment" then
-                assert(type(req.tcp)=="boolean" and type(req.record)=="boolean" and
-                    (not next(chosen) or req.tcp or req.record),"Choose a fragmentation method")
-                assert(type(req.delay)=="string" and #req.delay<=12 and
-                    (req.delay:match("^%d+ms$") or req.delay:match("^%d+s$")),"Invalid fallback delay")
-                p.tcp,p.record,p.delay=req.tcp,req.record,req.delay
-            elseif next(chosen) then
-                local ok,version=S.exec_bounded("sing-box version")
-                assert(ok and version:find("dialer.finalmask",1,true),"Installed engine does not advertise dialer.finalmask")
-            end
-            for id,m in pairs(p.rules) do if m==mode and not chosen[id] then p.rules[id]=nil end end
-            for id in pairs(chosen) do p.rules[id]=mode end
+            if mode=="mask" then set_masks(req,p,available) else set_fragment(req,p,available) end
+            local bytes=J.stringify(p)
+            assert(type(bytes)=="string" and #bytes<=65536,"Wrapper settings exceed size limit")
             local u=require("luci.model.uci").cursor()
-            assert(u:set("podkop-tweaker","settings",option,J.stringify(p)),"Cannot stage selection")
+            assert(u:set("podkop-tweaker","settings",option,bytes),"Cannot stage selection")
             assert(u:commit("podkop-tweaker"),"Cannot commit selection")
             assert(equal(settings(require("luci.model.uci").cursor()),p),"Cannot verify saved selection")
             return true
@@ -198,10 +268,12 @@ function M.apply(raw) return guarded(save,raw) end
 -- jq preserves empty JSON arrays/objects in untouched upstream fields. Never
 -- decode/serialize the entire generated config with Lua's ambiguous {}.
 local transform=[[
-(.outbounds[] | select(.tag as $t | $rules[$t]=="mask") | .finalmask)=$mask |
-(.outbounds[] | select(.tag as $t | $rules[$t]=="fragment") | .tls) |=
-  (.fragment=$tcp | .record_fragment=$record |
-   if $tcp then .fragment_fallback_delay=$delay else del(.fragment_fallback_delay) end)
+.outbounds[] |= (($rules[.tag // ""] // "") as $rule |
+    if $rule == "fragment" then
+        .tls |= (.fragment=$tcp | .record_fragment=$record |
+            if $tcp then .fragment_fallback_delay=$delay else del(.fragment_fallback_delay) end)
+    elif $presets[$rule] then .finalmask=$presets[$rule]
+    else . end)
 ]]
 local function generate(path)
     if not next(settings(require("luci.model.uci").cursor()).rules) then return end
@@ -209,10 +281,12 @@ local function generate(path)
     local rules={}
     for _,r in ipairs(rows) do
         if r.wanted then
+            -- A mask already in the fresh Podkop candidate belongs to its
+            -- source (raw outbound or subscription), not a previous Apply.
             if not r.eligible or (r.wanted=="mask" and (r.fragment or (r.mask and not r.exact))) or
                 (r.wanted=="fragment" and r.mask) then
                 io.stderr:write("Outbound wrapper: skipped missing, ambiguous or conflicting selection: ",r.id,"\n")
-            else rules[r.tag]=r.wanted end
+            else rules[r.tag]=p.rules[r.id] end
         end
     end
     if not next(rules) then return end
@@ -221,7 +295,7 @@ local function generate(path)
     local bytes=assert(S.read_file(path,S.SINGBOX_MAX_SIZE))
     local stage=assert(S.stage_file(path,bytes,{mode="600"}))
     local q=L.shell_escape
-    local cmd="jq -e --argjson rules "..q(J.stringify(rules)).." --argjson mask "..q(J.stringify(mask))..
+    local cmd="jq -e --argjson rules "..q(J.stringify(rules)).." --argjson presets "..q(J.stringify(mask_presets))..
         " --argjson tcp "..tostring(p.tcp).." --argjson record "..tostring(p.record)..
         " --arg delay "..q(p.delay).." "..q(transform).." "..q(stage).." > "..q(path)
     local ok,details=S.exec_checked(cmd)

@@ -423,6 +423,10 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-outbound-bar [hidden] { display:none !important; }
 #ps-outbound-dialog [data-role="nodes"] label { display:flex; align-items:center; gap:8px; margin:5px 0; overflow-wrap:anywhere; }
 #ps-outbound-dialog [data-role="nodes"] small { margin-left:auto; color:var(--ps-text-dim); }
+#ps-outbound-dialog [data-role="nodes"] .ps-mask-node { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; padding:6px 0; border-bottom:1px solid var(--ps-border); }
+.ps-mask-node select { grid-column:2; grid-row:1 / 3; max-width:100%; }
+.ps-mask-observed { color:var(--ps-text-dim); font-size:0.9em; }
+.ps-mask-applied { color:var(--ps-success); font-weight:600; }
 #ps-outbound-dialog [data-role="options"]:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; }
 #ps-outbound-dialog [data-role="options"] label { margin:0; }
 #ps-outbound-dialog .ps-fallback-row { flex-basis:100%; }
@@ -432,12 +436,21 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-outbound-heading p,.ps-outbound-guide p { margin:0; }
 .ps-outbound-guide p { line-height:1.45; }
 .ps-outbound-guide p + p { margin-top:10px; }
+.ps-mask-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.ps-mask-cards section { padding:8px; border:1px solid var(--ps-border); border-radius:6px; overflow-wrap:anywhere; }
+.ps-mask-cards h4 { margin:0 0 6px; }
+.ps-mask-cards p + p { margin-top:2px; }
+.ps-mask-guide select { max-width:100%; }
+.ps-mask-parameters { margin:8px 0 0; }
+.ps-mask-parameters dt { font-weight:600; margin-top:6px; }
+.ps-mask-parameters dd { margin:0; }
+@media(max-width:759px){ .ps-mask-cards { grid-template-columns:minmax(0,1fr); } }
 .ps-fragment-guide table { width:100%; table-layout:fixed; border-collapse:collapse; margin-top:12px; font-size:0.9em; }
 .ps-fragment-guide th,.ps-fragment-guide td { padding:6px; border:1px solid var(--ps-border); text-align:left; vertical-align:top; white-space:normal; overflow-wrap:anywhere; }
 .ps-outbound-fields { display:contents; }
 .ps-outbound-heading { grid-area:heading; }
 #ps-outbound-dialog .ps-outbound-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; grid-template-areas:"heading" "options" "guide" "nodes"; }
-#ps-outbound-dialog .ps-outbound-layout:has([data-role="options"][hidden]) { grid-template-areas:"heading" "guide" "nodes"; }
+#ps-outbound-dialog .ps-outbound-layout:has([data-role="options"][hidden]) { grid-template-areas:"heading" "nodes" "guide"; }
 .ps-outbound-layout [data-role="options"] { grid-area:options; align-self:start; }
 .ps-outbound-layout [data-role="nodes"] { grid-area:nodes; }
 @media(min-width:760px){

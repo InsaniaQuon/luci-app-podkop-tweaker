@@ -1,9 +1,9 @@
 -- Author: InsaniaQuon
--- Podkop Tweaker | v4.14.1 | 22.11.2026 | Ignore wrapper selections from deleted Podkop sections
+-- Podkop Tweaker | v4.15.0 | 29.11.2026 | Per-outbound FinalMask presets
 
-local APP_VERSION = "4.14.1"
+local APP_VERSION = "4.15.0"
 -- Bump when UI assets change within the same unpublished release train.
-local ASSET_REVISION = "1"
+local ASSET_REVISION = "3"
 
 local H = require("podkop-tweaker.http")
 local PDK = require("podkop-tweaker.api_podkop")

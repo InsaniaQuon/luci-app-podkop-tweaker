@@ -196,7 +196,7 @@ Author: InsaniaQuon
         <div class="ps-outbound-fields">
         <div class="ps-outbound-heading">
             <h3 data-role="title"></h3>
-            <p>Select the nodes to manage after every Podkop regeneration.</p>
+            <p data-role="instructions"></p>
         </div>
         <div data-role="options" hidden>
             <label><input type="checkbox" data-option="record"> TLS Record Fragment</label>
@@ -217,8 +217,21 @@ Author: InsaniaQuon
             </table>
         </aside>
         <aside class="ps-outbound-guide ps-mask-guide" aria-label="FinalMask guidance">
-            <p>The mask splits the first TLS ClientHello record into smaller records. Each carries 11&ndash;23 bytes of data; the last may be shorter. No delay is added between records.</p>
-            <p>The engine also splits the first TCP write into at most two pieces. The actual number of network packets can differ.</p>
+            <label>Preview preset
+                <select data-option="preset">
+                    <option value="podkop-engine">p-engine</option>
+                    <option value="tlshello-0-len">tlshello-0-len</option>
+                    <option value="tlshello-6-98">tlshello-6-98</option>
+                </select>
+            </label>
+            <div class="ps-mask-cards" data-role="mask-preview" aria-live="polite"></div>
+            <p>The first mask splits the TLS ClientHello into records. The second splits the first TCP write into pieces. A write is not necessarily one network packet.</p>
+            <dl class="ps-mask-parameters">
+                <dt>Packets</dt><dd><code>tlshello</code> selects a complete ClientHello record in the first write. <code>1-1</code> selects only the first write reaching the second mask.</dd>
+                <dt>Lengths</dt><dd>Payload bytes per piece. A range such as 11&ndash;24 draws 11 to 23 bytes. A list is used in order, then its last length repeats. In <code>0, 104, 1</code>, the first TLS record has an empty payload.</dd>
+                <dt>Delays</dt><dd>Milliseconds between pieces. Zero adds no pause; a single zero for <code>tlshello</code> sends the records together in one write.</dd>
+                <dt>Max split</dt><dd>Maximum number of pieces. The last allowed piece takes all remaining bytes; zero means no limit.</dd>
+            </dl>
         </aside>
         </div>
         <p class="ps-warning-box">Apply saves this selection and restarts Podkop once. Temporary edits are discarded by regeneration unless selected for persistence.</p>

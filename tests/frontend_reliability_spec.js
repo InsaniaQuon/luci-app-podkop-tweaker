@@ -154,7 +154,7 @@ const formReadFailures = [
 // Exercise the real persistent-wrapper script against a post-migration read.
 // Opening the page or either picker must not adopt Temporary rules.
 {
-    const s = setup('singbox', {...singboxUrls,policy:'/policy'});
+    const s = setup('singbox', {...singboxUrls,policy:'/policy',policyApply:'/policy/apply'});
     for (const root of ['ps-outbound-wrapper','ps-outbound-dialog']) {
         s.get(root).querySelector = selector => s.get(root + selector);
     }
@@ -164,24 +164,96 @@ const formReadFailures = [
     vm.runInContext(fs.readFileSync(path.join(repo,'www/luci-static/resources/podkop-tweaker/outbound-wrapper.js'),'utf8'),s.context);
     const el = (root,kind,key) => s.get(root+'[data-'+kind+'="'+key+'"]');
     const bar='ps-outbound-wrapper', dlg='ps-outbound-dialog';
+    const picker=el(dlg,'option','preset'), preview=el(dlg,'role','mask-preview');
+    const source=fs.readFileSync(path.join(repo,'usr/lib/lua/luci/view/podkop-tweaker/singbox.htm'),'utf8');
+    picker.options=[...source.match(/<select data-option="preset">([\s\S]*?)<\/select>/)[1].matchAll(/value="([^"]+)"/g)]
+        .map(match=>({value:match[1]}));
+    const pair=lengths=>({tcp:[
+        {type:'fragment',packets:'tlshello',lengths,delays:['0'],max_split:'0'},
+        {type:'fragment',packets:'1-1',lengths:['114','1'],delays:['1'],max_split:'11'}
+    ]});
+    const profiles={per_node:true,mask_presets:{
+        'podkop-engine':{tcp:[{type:'fragment',packets:'tlshello',length:'11-24',delay:'0'},
+            {type:'fragment',packets:'1-1',length:'100-200',max_split:'2'}]},
+        'tlshello-0-len':pair(['0','104','1']), 'tlshello-6-98':pair(['6','98','1'])
+    }};
     const rows=['YouTube','main'].flatMap(section => ['iga','koga'].map((name,i)=>({
-        id:section+':'+name,section,name,tag:section+'-'+(4-i)+'-out',eligible:true,mask:true,exact:true,fragment:false})));
-    s.last('/policy').reply({count:4,rows,revision:'1',ready:true,tcp:false,record:true,delay:'500ms',
+        id:section+':'+name,section,name,tag:section+'-'+(4-i)+'-out',eligible:true,mask:true,preset:'tlshello-6-98',exact:false,fragment:false})));
+    s.last('/policy').reply({...profiles,count:4,rows,revision:'1',ready:true,tcp:false,record:true,delay:'500ms',
         mask:{state:'Temporary',temporary:4,applied:0,selected:0},fragment:{state:'OFF',temporary:0,applied:0,selected:0}});
     assert.equal(el(bar,'role','mask').textContent,'Temporary \u00b7 4');
     assert.equal(el(bar,'role','fragment').textContent,'OFF');
     el(bar,'action','mask').onclick();
+    assert.equal(picker.value,'tlshello-6-98');
+    assert.match(preview.children[0].textContent,/Lengths \(bytes\): 6, 98, 1/);
+    picker.value='tlshello-0-len'; picker.onchange();
+    assert.match(preview.children[0].textContent,/Lengths \(bytes\): 0, 104, 1/);
+    assert.match(preview.children[1].textContent,/Max split: 11/);
     const list=el(dlg,'role','nodes');
-    assert.equal(list.children.filter(n=>n.tagName==='LABEL' && n.children[0].checked).length,4);
+    const nodeRows=()=>list.children.filter(n=>n.tagName==='LABEL');
+    const pick=(row,value)=>{ row.children[1].value=value; row.children[1].onchange(); };
+    const apply=el(dlg,'action','apply');
+    for (const row of nodeRows()) {
+        assert.equal(row.children[1].value,'off');
+        assert.match(row.children[2].textContent,/In config: tlshello-6-98 \(not managed\)/);
+        assert.ok(row.children[2].classList.contains('ps-mask-applied'));
+    }
+    assert.equal(apply.disabled,true);
+    pick(nodeRows()[0],'podkop-engine');
+    assert.equal(apply.disabled,false);
+    assert.equal(picker.value,'podkop-engine');
+    assert.match(nodeRows()[0].children[2].textContent,/tlshello-6-98/);
+    el(dlg,'action','close').click();
+    el(bar,'action','mask').onclick();
+    assert.equal(nodeRows()[0].children[1].value,'off');
+    assert.equal(apply.disabled,true);
     el(bar,'action','refresh').onclick();
-    const missing={id:'main:absent',section:'main',name:'absent',tag:'',wanted:'mask',eligible:false,missing:true};
-    s.last('/policy').reply({count:1,rows:[missing],revision:'2',ready:true,tcp:false,record:true,delay:'500ms',
+    const missing={id:'main:absent',section:'main',name:'absent',tag:'',wanted:'mask',saved_preset:'tlshello-6-98',eligible:false,missing:true};
+    s.last('/policy').reply({...profiles,count:1,rows:[missing],revision:'2',ready:true,tcp:false,record:true,delay:'500ms',
         mask:{state:'ERROR',temporary:0,applied:0,selected:1},fragment:{state:'OFF',temporary:0,applied:0,selected:0}});
     el(bar,'action','fragment').onclick();
     assert.equal(list.textContent,'No Podkop proxy nodes found.');
     el(bar,'action','mask').onclick();
-    assert.equal(list.children.filter(n=>n.tagName==='LABEL' && n.children[0].checked).length,1);
+    assert.equal(picker.value,'podkop-engine');
+    assert.match(preview.children[0].textContent,/Lengths \(bytes\): 11-24/);
+    assert.equal(nodeRows()[0].children[1].value,'tlshello-6-98');
+    assert.equal(nodeRows()[0].children[2].textContent,'Node missing');
+    assert.equal(nodeRows()[0].children[2].classList.contains('ps-mask-applied'),false);
+    pick(nodeRows()[0],'off');
+    assert.equal(apply.disabled,false);
+    el(bar,'action','refresh').onclick();
+    const active={...profiles,count:3,revision:'3',ready:true,tcp:false,record:true,delay:'500ms',
+        rows:[{...rows[0],wanted:'mask',preset:'podkop-engine',saved_preset:'podkop-engine'},
+            {...rows[1],wanted:'mask',saved_preset:'tlshello-6-98'}, {...rows[2],preset:undefined}],
+        mask:{state:'ERROR',temporary:1,applied:2,selected:2},fragment:{state:'OFF',temporary:0,applied:0,selected:0}};
+    s.last('/policy').reply(active);
+    el(bar,'action','mask').onclick();
+    assert.equal(nodeRows()[2].children[1].disabled,true,'custom node mask is read-only');
+    assert.equal(nodeRows()[0].children[2].textContent,'In config: p-engine');
+    pick(nodeRows()[1],'tlshello-0-len');
+    assert.equal(nodeRows()[1].children[2].textContent,'In config: tlshello-6-98');
+    pick(nodeRows()[1],'tlshello-6-98');
+    assert.equal(apply.disabled,true);
+    pick(nodeRows()[1],'tlshello-0-len');
     assert.equal(s.requests.filter(r=>r.method==='POST').length,0);
+    s.window.confirm=()=>true;
+    picker.value='podkop-engine'; picker.onchange(); // preview cannot alter any assignment
+    apply.onclick();
+    const sent=JSON.parse(new URLSearchParams(s.last('/policy/apply').body).get('selection'));
+    assert.deepEqual(sent,{mode:'mask',revision:'3',changes:{[rows[1].id]:'tlshello-0-len'},replace:false});
+    s.last('/policy/apply').reply({success:true,previous_identity_known:true,previous_running:false});
+    s.last(singboxUrls.status).reply({running:true,instance:'42:99'});
+    active.rows[1].saved_preset='tlshello-0-len';
+    s.last('/policy').reply(active); // restart proof alone cannot recolor the observed mask
+    el(bar,'action','mask').onclick();
+    assert.equal(nodeRows()[1].children[2].textContent,'In config: tlshello-6-98');
+    el(bar,'action','refresh').onclick();
+    active.rows[1].preset='tlshello-0-len';
+    s.last('/policy').reply(active);
+    el(bar,'action','mask').onclick();
+    assert.equal(nodeRows()[1].children[2].textContent,'In config: tlshello-0-len');
+    assert.ok(nodeRows()[1].children[2].classList.contains('ps-mask-applied'));
+    assert.equal(s.requests.filter(r=>r.method==='POST').length,1);
 }
 
 // A failed first Typography read cannot turn DOM defaults into a mutation or

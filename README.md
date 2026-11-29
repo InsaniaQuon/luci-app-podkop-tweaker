@@ -23,7 +23,7 @@ Everything is developed and verified against one tested stack:
 |---|---|---|
 | OpenWrt | **25.12.6** (apk) | classic LuCI/Lua runtime (`luci-lua-runtime`); 24.10/opkg is not tested |
 | Podkop | **0.7.24** | Generates the sing-box configuration. The outbound wrapper supports the generator shipped with `0.7.24-r1` and refuses to modify an unrecognized build. |
-| podkop-engine | **1.14.4-r28** (slim) | Minimum supported engine version. The FinalMask wrapper requires `dialer.finalmask`, introduced in r28. With stock feed `sing-box`, config editing and diagnostics remain available. |
+| podkop-engine | **1.14.4-r28** (slim) | Minimum for the base integration. To enable a FinalMask preset, use **1.14.6-r30 or newer** with `dialer.finalmask`. Keep FinalMask off when moving between r29 and r30: the TCP mask order changed. With stock feed `sing-box`, config editing and diagnostics remain available. |
 
 Pulled in automatically by Podkop: `curl`, `jq`, `kmod-nft-tproxy`, `ca-bundle`.
 

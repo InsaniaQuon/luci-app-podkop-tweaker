@@ -4,6 +4,7 @@
     var bar = document.getElementById('ps-outbound-wrapper');
     var dialog = document.getElementById('ps-outbound-dialog');
     var model = null, mode = null, busy = false, generation = 0;
+    var maskChanges = new Map();
     function get(root, kind, key) { return root.querySelector('[data-' + kind + '="' + key + '"]'); }
     function btn(key) { return get(bar, 'action', key); }
     function msg(value) { get(bar, 'role', 'message').textContent = value; }
@@ -12,14 +13,30 @@
         var el = get(bar, 'role', key);
         el.textContent = text; el.style.color = 'var(--ps-' + color + ')';
     }
+    function validPreset(profile) {
+        function range(value) { return typeof value === 'string' && /^\d+(?:-\d+)?$/.test(value); }
+        function ranges(list) { return Array.isArray(list) && list.length > 0 && list.every(range); }
+        return profile && Array.isArray(profile.tcp) && profile.tcp.length === 2 && profile.tcp.every(function (step,i) {
+            return step && step.type === 'fragment' && step.packets === (i === 0 ? 'tlshello' : '1-1') &&
+                (step.lengths === undefined ? range(step.length) : ranges(step.lengths)) &&
+                (step.delays === undefined ? step.delay === undefined || range(step.delay) : ranges(step.delays)) &&
+                (step.max_split === undefined || range(step.max_split));
+        });
+    }
     function valid(data) {
         if (!data || data.error || typeof data.ready !== 'boolean' || typeof data.revision !== 'string' ||
             !Number.isInteger(data.count) || data.count < 0 || typeof data.tcp !== 'boolean' ||
-            typeof data.record !== 'boolean' || typeof data.delay !== 'string') return false;
+            typeof data.record !== 'boolean' || typeof data.delay !== 'string' || !data.mask_presets || data.per_node !== true) return false;
+        var ids = Array.from(opt('preset').options, function (option) { return option.value; });
+        if (!ids.every(function (id) { return validPreset(data.mask_presets[id]); })) return false;
         if (data.count === 0 && data.rows && !Object.keys(data.rows).length) data.rows = [];
         return Array.isArray(data.rows) && data.rows.length === data.count && data.rows.every(function (r) {
             return r && typeof r.tag === 'string' && typeof r.section === 'string' && typeof r.name === 'string' &&
-                typeof r.id === 'string' && typeof r.eligible === 'boolean';
+                typeof r.id === 'string' && typeof r.eligible === 'boolean' && (r.preset === undefined || ids.includes(r.preset)) &&
+                (r.missing === true ? !r.eligible && r.preset === undefined :
+                    typeof r.mask === 'boolean' && typeof r.fragment === 'boolean' && (!r.preset || r.mask)) &&
+                (r.wanted === 'mask' ? ids.includes(r.saved_preset) :
+                    (r.wanted === undefined || r.wanted === 'fragment') && r.saved_preset === undefined);
         }) && ['mask','fragment'].every(function (k) {
             var x = data[k]; return x && ['ON','OFF','ERROR','Temporary'].indexOf(x.state) !== -1 &&
                 [x.selected,x.applied,x.temporary].every(function (v) { return Number.isInteger(v) && v >= 0; });
@@ -27,6 +44,7 @@
     }
     function refresh(done) {
         var seq = ++generation;
+        if (mode) { dialog.style.display = 'none'; mode = null; maskChanges.clear(); }
         model = null; btn('fragment').disabled = btn('mask').disabled = true; btn('repair').hidden = true;
         PT.getJson(PT.urls.policy, function (data, status, reason) {
             if (seq !== generation) return;
@@ -47,31 +65,94 @@
             if (done) done();
         });
     }
+    function presetName(id) { return id === 'podkop-engine' ? 'p-engine' : id; }
+    function renderMaskRow(list,r) {
+        var label = document.createElement('label'), name = document.createElement('span');
+        var select = document.createElement('select'), status = document.createElement('span');
+        var saved = r.saved_preset || 'off';
+        var canAssign = r.eligible && !(r.mask && !r.preset);
+        label.className = 'ps-mask-node';
+        name.textContent = r.name + (r.tag && r.tag !== r.name ? ' (' + r.tag + ')' : '');
+        select.setAttribute('aria-label','Assign FinalMask for ' + r.section + ': ' + r.name);
+        ['off'].concat(Array.from(opt('preset').options, function (o) { return o.value; })).forEach(function (id) {
+            var option = document.createElement('option');
+            option.value = id;
+            option.textContent = id === 'off' ? 'No assignment' : presetName(id);
+            option.disabled = id !== 'off' && !canAssign && id !== saved;
+            select.appendChild(option);
+        });
+        select.value = saved;
+        select.disabled = !canAssign && !r.saved_preset;
+        var observed = r.preset ? presetName(r.preset) : r.mask ? 'Custom mask' : 'Off';
+        status.textContent = r.missing ? 'Node missing' : 'In config: ' + observed;
+        if (!r.missing && !r.eligible) status.textContent += ' (unavailable)';
+        if (r.preset && r.wanted !== 'mask') status.textContent += ' (not managed)';
+        status.className = 'ps-mask-observed';
+        if (r.preset && !r.fragment) status.classList.add('ps-mask-applied');
+        if (r.fragment) status.textContent += ' / Fragment';
+        select.onchange = function () {
+            if (select.value === saved) maskChanges.delete(r.id);
+            else maskChanges.set(r.id,select.value);
+            if (select.value !== 'off') { opt('preset').value = select.value; previewMask(); }
+            get(dialog,'action','apply').disabled = !model.ready || !maskChanges.size;
+        };
+        label.appendChild(name); label.appendChild(select); label.appendChild(status);
+        list.appendChild(label);
+    }
+    function previewMask() {
+        var preview = get(dialog,'role','mask-preview');
+        preview.textContent = '';
+        model.mask_presets[opt('preset').value].tcp.forEach(function (step,i) {
+            var card = document.createElement('section'), title = document.createElement('h4');
+            title.textContent = 'TCP Mask ' + (i + 1) + ' \u00b7 ' + step.packets;
+            card.appendChild(title);
+            var lines = [
+                'Lengths (bytes): ' + (step.lengths ? step.lengths.join(', ') : step.length),
+                'Delays (ms): ' + (step.delays ? step.delays.join(', ') : step.delay || '0'),
+                'Max split: ' + (step.max_split && step.max_split !== '0' ? step.max_split : 'Unlimited (0)')
+            ];
+            lines.forEach(function (line) {
+                var p = document.createElement('p'); p.textContent = line; card.appendChild(p);
+            });
+            preview.appendChild(card);
+        });
+    }
     function open(k) {
         if (!model || busy) return;
         mode = k;
         get(dialog,'role','title').textContent = k === 'mask' ? 'FinalMask' : 'Fragment';
+        get(dialog,'role','instructions').textContent = k === 'mask'
+            ? 'Choose a preset for each node. In config shows the current mask; Apply saves your changes.'
+            : 'Select the nodes to manage after every Podkop regeneration.';
         get(dialog,'role','options').hidden = k !== 'fragment';
         opt('tcp').checked = model.tcp; opt('record').checked = model.record; opt('delay').value = model.delay;
         opt('delay').disabled = !opt('tcp').checked;
+        if (k === 'mask') {
+            maskChanges.clear();
+            var observed = new Set(model.rows.filter(function (r) { return r.eligible && r.preset; })
+                .map(function (r) { return r.preset; }));
+            opt('preset').value = observed.size === 1 ? Array.from(observed)[0] : opt('preset').options[0].value;
+            previewMask();
+        }
         var list = get(dialog,'role','nodes'), section = null;
         list.textContent = '';
-        var rows = model.rows.filter(function (r) { return r.eligible || !r.wanted || r.wanted === k; });
+        var rows = model.rows.filter(function (r) { return k === 'mask' || r.eligible || !r.wanted || r.wanted === k; });
         rows.forEach(function (r) {
             if (section !== r.section) {
                 var h = document.createElement('h4'); h.textContent = section = r.section; list.appendChild(h);
             }
+            if (k === 'mask') { renderMaskRow(list,r); return; }
             var label = document.createElement('label'), cb = document.createElement('input'), detail = document.createElement('small');
             cb.type = 'checkbox'; cb.value = r.id;
-            cb.checked = r.wanted === k || (!r.wanted && r.eligible && (k === 'mask' ? r.exact : r.fragment));
-            cb.disabled = (!r.eligible && r.wanted !== k) || (r.mask && !r.exact);
-            cb.dataset.conflict = String(!!((r.wanted && r.wanted !== k) || (k === 'mask' ? r.fragment : r.mask)));
+            cb.checked = r.wanted === k || (!r.wanted && r.eligible && r.fragment);
+            cb.disabled = r.wanted !== k && (!r.eligible || (r.mask && !r.preset));
+            cb.dataset.conflict = String(!!((r.wanted && r.wanted !== k) || r.mask));
             detail.textContent = (r.tag || 'Missing') + (!r.eligible ? ' (unavailable)' :
-                r.mask && !r.exact ? ' (custom mask)' : cb.dataset.conflict === 'true' ? ' (other mode)' : '');
+                r.mask ? ' (' + (presetName(r.preset) || 'custom mask') + ')' : cb.dataset.conflict === 'true' ? ' (other mode)' : '');
             label.appendChild(cb); label.appendChild(document.createTextNode(r.name)); label.appendChild(detail); list.appendChild(label);
         });
         if (!rows.length) list.textContent = 'No Podkop proxy nodes found.';
-        get(dialog,'action','apply').disabled = !model.ready;
+        get(dialog,'action','apply').disabled = !model.ready || k === 'mask';
         dialog.style.display = 'flex';
     }
     function post(url, params, success) {
@@ -104,17 +185,28 @@
         msg('Rules saved. Checking new sing-box process...'); probe();
     }
     opt('tcp').onchange = function () { opt('delay').disabled = !opt('tcp').checked; };
+    opt('preset').onchange = function () { if (mode === 'mask' && model) previewMask(); };
     PT.bindModal(dialog,get(dialog,'action','close'),function () { mode = null; });
     get(dialog,'action','apply').onclick = function () {
         if (busy || !model || !model.ready || !mode) return;
-        var picked = Array.from(get(dialog,'role','nodes').querySelectorAll('input:checked'));
-        var replace = picked.some(function (cb) { return cb.dataset.conflict === 'true'; });
+        var req = {revision:model.revision,mode:mode};
+        var replace;
+        if (mode === 'mask') {
+            if (!maskChanges.size) return;
+            req.changes = Object.fromEntries(maskChanges);
+            replace = model.rows.some(function (r) {
+                return maskChanges.has(r.id) && maskChanges.get(r.id) !== 'off' && (r.wanted === 'fragment' || r.fragment);
+            });
+        } else {
+            var picked = Array.from(get(dialog,'role','nodes').querySelectorAll('input:checked'));
+            req.ids = picked.map(function (cb) { return cb.value; });
+            req.tcp = opt('tcp').checked; req.record = opt('record').checked; req.delay = opt('delay').value;
+            replace = picked.some(function (cb) { return cb.dataset.conflict === 'true'; });
+        }
+        req.replace = replace;
         if (!window.confirm((replace ? 'Replace the other mode on the selected nodes? ' : '') +
             'Save this selection and restart Podkop? Temporary edits not selected for persistence will be lost.')) return;
-        post(PT.urls.policyApply,'selection=' + encodeURIComponent(JSON.stringify({
-            revision:model.revision,mode:mode,ids:picked.map(function (cb) { return cb.value; }),
-            replace:replace,tcp:opt('tcp').checked,record:opt('record').checked,delay:opt('delay').value
-        })),verify);
+        post(PT.urls.policyApply,'selection=' + encodeURIComponent(JSON.stringify(req)),verify);
     };
     btn('fragment').onclick = function () { open('fragment'); };
     btn('mask').onclick = function () { open('mask'); };
