@@ -3,7 +3,7 @@
 
 local APP_VERSION = "4.16.0"
 -- Bump when UI assets change within the same unpublished release train.
-local ASSET_REVISION = "4"
+local ASSET_REVISION = "5"
 
 local H = require("podkop-tweaker.http")
 local PDK = require("podkop-tweaker.api_podkop")

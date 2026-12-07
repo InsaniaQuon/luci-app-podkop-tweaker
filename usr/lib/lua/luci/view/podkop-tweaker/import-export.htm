@@ -118,6 +118,7 @@ Author: InsaniaQuon
                 </td>
             </tr>
                 </table>
+                <div id="ps-backup-download-status" role="status"></div>
             </div>
 
             <div class="ps-ie-column">
@@ -187,6 +188,7 @@ Author: InsaniaQuon
             <button class="btn cbi-button" id="ps-export-cancel">Cancel</button>
             <button class="btn cbi-button cbi-button-apply" id="ps-export-confirm">&#11015; Download Bundle</button>
         </div>
+        <div id="ps-export-download-status" role="status"></div>
     </div>
 </div>
 
@@ -321,16 +323,95 @@ window.PT_HIDDEN_ITEMS = [<%= table.concat(hidden_items, ",") %>];
         stubbyWatcher.refresh();
     }
 
-    document.querySelectorAll('[data-action]').forEach(function(btn) {
+    // Each group owns one read. Closing the picker or leaving the page also
+    // revokes that request's right to save a file or change the current UI.
+    function downloadAction(status, setBusy, limit, onSaved) {
+        var active = null;
+        function cancel() {
+            var xhr = active;
+            active = null;
+            if (xhr) xhr.abort();
+            setBusy(false);
+            status.textContent = '';
+        }
+        window.addEventListener('pagehide', cancel);
+        function start(url) {
+            if (active) return;
+            var xhr = new XMLHttpRequest();
+            active = xhr;
+            setBusy(true);
+            status.style.color = PT.color('info');
+            status.textContent = 'Preparing download...';
+            function fail(message, details) {
+                if (active !== xhr) return;
+                active = null;
+                setBusy(false);
+                PT.setErr(status, message, details);
+            }
+            xhr.onload = function() {
+                if (active !== xhr) return;
+                var type = (xhr.getResponseHeader('Content-Type') || '').split(';')[0].trim().toLowerCase();
+                var disposition = xhr.getResponseHeader('Content-Disposition') || '';
+                var filename = /^attachment;\s*filename="([a-z0-9][a-z0-9_.-]*)"$/i.exec(disposition.trim());
+                if (!xhr.response || xhr.response.byteLength > limit) {
+                    return fail('Download response is missing or exceeds the size limit.');
+                }
+                if (xhr.status !== 200 || type !== 'application/octet-stream' || !filename) {
+                    var message = 'Expected a file attachment.', details = 'HTTP ' + xhr.status;
+                    if (type === 'text/html') message = 'Received an HTML page. Check your LuCI session.';
+                    if (type === 'application/json' || type.indexOf('text/') === 0) {
+                        var text = new TextDecoder().decode(xhr.response);
+                        details += '\n' + text;
+                        if (type === 'application/json') {
+                            try {
+                                var data = JSON.parse(text);
+                                if (data && typeof data.error === 'string') message = data.error;
+                            } catch (ignore) { /* Keep the original error body. */ }
+                        }
+                    }
+                    return fail('Download failed: ' + message, details);
+                }
+                try {
+                    PT.downloadBlob(filename[1], new Blob([xhr.response], { type: type }));
+                } catch (err) {
+                    return fail('Cannot start the browser download.', err.message);
+                }
+                active = null;
+                setBusy(false);
+                status.textContent = 'Download started: ' + filename[1];
+                if (onSaved) onSaved();
+            };
+            xhr.onerror = function() { fail('Download failed: network error.'); };
+            xhr.ontimeout = function() { fail('Download timed out.'); };
+            xhr.onabort = function() { fail('Download cancelled.'); };
+            xhr.onprogress = function(e) {
+                if (active === xhr && e.loaded > limit) {
+                    fail('Download exceeds the size limit.');
+                    xhr.abort();
+                }
+            };
+            try {
+                xhr.open('GET', url, true);
+                xhr.responseType = 'arraybuffer';
+                xhr.timeout = 30000;
+                xhr.send();
+            } catch (err) {
+                fail('Cannot request the download.', err.message);
+            }
+        }
+        return { start: start, cancel: cancel };
+    }
+
+    var backupUrls = { 'backup-auto': PT.urls.backup, 'backup-sub': PT.urls.backupSub,
+        'backup-stubby': PT.urls.backupStubby, 'backup-singbox': PT.urls.backupSingbox };
+    var backupButtons = document.querySelectorAll('.ps-ie-backup-table [data-action]');
+    var backupDownload = downloadAction(document.getElementById('ps-backup-download-status'), function(busy) {
+        backupButtons.forEach(function(btn) { btn.disabled = busy; });
+    }, 8388608);
+    backupButtons.forEach(function(btn) {
         btn.addEventListener('click', function(e) {
             e.preventDefault();
-            var action = btn.getAttribute('data-action');
-            switch (action) {
-                case 'backup-auto': window.location.href = PT.urls.backup; break;
-                case 'backup-sub': window.location.href = PT.urls.backupSub; break;
-                case 'backup-stubby': window.location.href = PT.urls.backupStubby; break;
-                case 'backup-singbox': window.location.href = PT.urls.backupSingbox; break;
-            }
+            backupDownload.start(backupUrls[btn.getAttribute('data-action')]);
         });
     });
 
@@ -342,11 +423,15 @@ window.PT_HIDDEN_ITEMS = [<%= table.concat(hidden_items, ",") %>];
     var exportAllBtn = document.getElementById('ps-export-all');
     var exportCancelBtn = document.getElementById('ps-export-cancel');
     var exportConfirmBtn = document.getElementById('ps-export-confirm');
+    var exportDownload = downloadAction(document.getElementById('ps-export-download-status'), function(busy) {
+        exportConfirmBtn.disabled = exportAllBtn.disabled = busy;
+        exportList.querySelectorAll('input[type="checkbox"]').forEach(function(box) { box.disabled = busy; });
+    }, 4194304, function() { hideExport(); });
+    var hideExport = PT.bindModal(exportModal, exportCancelBtn, exportDownload.cancel);
 
     exportOpenBtn.addEventListener('click', function() {
         exportModal.style.display = 'flex';
     });
-    PT.bindModal(exportModal, exportCancelBtn);
     exportAllBtn.addEventListener('click', function() {
         var boxes = exportList.querySelectorAll('input[type="checkbox"]');
         var allChecked = true;
@@ -359,8 +444,7 @@ window.PT_HIDDEN_ITEMS = [<%= table.concat(hidden_items, ",") %>];
             if (b.checked) selected.push(b.value);
         });
         if (selected.length === 0) return;
-        exportModal.style.display = 'none';
-        window.location.href = PT.urls.exportBundle + '?items=' + encodeURIComponent(selected.join(','));
+        exportDownload.start(PT.urls.exportBundle + '?items=' + encodeURIComponent(selected.join(',')));
     });
 
     /* === Import: file pick + format detection === */

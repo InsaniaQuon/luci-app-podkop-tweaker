@@ -787,16 +787,22 @@ window.PT = window.PT || {};
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', PT.initCopyButtons);
 	else PT.initCopyButtons();
 
-	PT.downloadJson = function (filename, obj) {
-		var blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+	PT.downloadBlob = function (filename, blob) {
 		var url = URL.createObjectURL(blob);
 		var a = document.createElement('a');
-		a.href = url;
-		a.download = filename;
-		document.body.appendChild(a);
-		a.click();
-		document.body.removeChild(a);
-		setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+		try {
+			a.href = url;
+			a.download = filename;
+			document.body.appendChild(a);
+			a.click();
+		} finally {
+			if (a.parentNode) a.parentNode.removeChild(a);
+			setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+		}
+	};
+
+	PT.downloadJson = function (filename, obj) {
+		PT.downloadBlob(filename, new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
 	};
 
 	PT.statusWatcher = function (statusUrl, dotEl, textEl, toggleBtn) {

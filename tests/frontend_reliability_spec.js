@@ -75,7 +75,7 @@ function setup(view, urls, transport = {}) {
     const window = { PT: { csrf: 'token', version: '4.9.0', urls },
         location: { href: 'http://router.test/admin/services/podkop-tweaker/' + view, origin: 'http://router.test', reload() { reloads++; }, replace(url) { this.href = url; reloads++; } },
         addEventListener(event, cb) { events[event] = cb; }, removeEventListener(event) { delete events[event]; } };
-    const context = vm.createContext({ window, document, XMLHttpRequest: XHR, FormData, Blob, URL, Date: Clock,
+    const context = vm.createContext({ window, document, XMLHttpRequest: XHR, FormData, Blob, URL, TextDecoder, Date: Clock,
         confirm: () => true, setTimeout(fn, delay) { const t = { fn, delay, at: now + delay }; timers.push(t); return t; },
         clearTimeout(t) { if (t) t.cancelled = true; },
         setInterval(fn, delay) { const t = { fn, delay }; intervals.push(t); return t; }, clearInterval(t) { if (t) t.cancelled = true; } });
@@ -2511,6 +2511,52 @@ function enginePage(fields) {
 
 const importUrls = { importBundle: '/bundle', importCfg: '/config', importStubby: '/stubby', importSingbox: '/singbox',
     status: '/status', stubbyStatus: '/stubby/status', singboxStatus: '/singbox/status', rollback: '/import/rollback' };
+{
+    const s = setup('import-export', { ...importUrls, exportBundle: '/export' });
+    const confirm = s.get('ps-export-confirm'), status = s.get('ps-export-download-status');
+    const box = s.context.document.createElement('input');
+    box.type = 'checkbox'; box.value = 'podkop'; box.checked = true;
+    s.get('ps-export-list').appendChild(box);
+    const url = '/export?items=podkop', initialUrl = s.window.location.href, saved = [];
+    s.window.PT.downloadBlob = (filename, blob) => saved.push({ filename, blob });
+    function response(xhr, code, type, header, bytes) {
+        xhr.getResponseHeader = key => key === 'Content-Type' ? type : header;
+        xhr.status = code; xhr.response = Uint8Array.from(bytes).buffer; xhr.onload();
+    }
+    s.get('ps-export-open').click();
+    const error = '{"error":"Cannot export selected bundle components","details":"<tag>"}';
+    for (const [code, type, header, text] of [
+        [500, 'application/json', null, error], [200, 'text/html; charset=UTF-8', null, '<html>Login</html>'],
+        [200, 'application/octet-stream', null, ''], [200, 'application/octet-stream', 'attachment; filename="../x"', '']
+    ]) {
+        confirm.click();
+        const xhr = s.last(url);
+        assert.equal(xhr.method, 'GET'); assert.equal(xhr.responseType, 'arraybuffer'); assert.equal(xhr.timeout, 30000);
+        response(xhr, code, type, header, Buffer.from(text));
+        assert.match(status.textContent, new RegExp('HTTP ' + code));
+        if (text) assert.ok(status.querySelector('pre').textContent.includes(text));
+        assert.equal(s.get('ps-export-modal').style.display, 'flex');
+        assert.ok(box.checked && !box.disabled && !confirm.disabled);
+    }
+    for (const [event, message] of [['onerror', /network/i], ['ontimeout', /timed out/i]]) {
+        confirm.click(); s.last(url)[event](); assert.match(status.textContent, message);
+    }
+    confirm.click(); const oversized = s.last(url);
+    oversized.onprogress({ loaded: 4194305 });
+    assert.equal(oversized.abortCalls, 1); assert.match(status.textContent, /size limit/);
+    confirm.click(); const old = s.last(url);
+    s.escape(); assert.equal(old.abortCalls, 1);
+    s.get('ps-export-open').click(); confirm.click();
+    const current = s.last(url), count = s.requests.length;
+    confirm.dispatch('click'); assert.equal(s.requests.length, count);
+    const attachment = 'attachment; filename="bundle.json"';
+    response(old, 200, 'application/octet-stream', attachment, [0]);
+    assert.equal(saved.length, 0); assert.ok(confirm.disabled && box.disabled);
+    response(current, 200, 'application/octet-stream', attachment, [0xff, 0]);
+    current.ontimeout();
+    assert.equal(saved.length, 1); assert.equal(saved[0].filename, 'bundle.json'); assert.equal(saved[0].blob.size, 2);
+    assert.equal(s.get('ps-export-modal').style.display, 'none'); assert.equal(s.window.location.href, initialUrl);
+}
 function importReview(input, target = 'podkop') {
     const s = setup('import-export', importUrls);
     const text = typeof input === 'string' ? input : JSON.stringify({ format: 'podkop-tweaker-bundle', version: 1, items: input });

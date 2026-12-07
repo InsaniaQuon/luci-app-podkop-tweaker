@@ -29,7 +29,8 @@ const copyOnly = process.argv.includes('--copy-only');
 const reliabilityOnly = process.argv.includes('--reliability-only');
 const themeOnly = process.argv.includes('--theme-only');
 const subscriptionsOnly = process.argv.includes('--subscriptions-only');
-const modes = [diagnosticsOnly, updateOnly, copyOnly, reliabilityOnly, themeOnly, subscriptionsOnly];
+const downloadsOnly = process.argv.includes('--downloads-only');
+const modes = [diagnosticsOnly, updateOnly, copyOnly, reliabilityOnly, themeOnly, subscriptionsOnly, downloadsOnly];
 const focused = modes.some(Boolean);
 if (modes.filter(Boolean).length > 1) throw new Error('Choose one focused mode');
 if (!browser) throw new Error('Supply --browser <installed executable>');
@@ -173,6 +174,7 @@ function fixtureResponse(req, res, fields, fallback) {
         if (plan.effect) plan.effect();
         res.statusCode = plan.status || 200;
         res.setHeader('Content-Type', plan.contentType || 'application/json');
+        if (plan.filename) res.setHeader('Content-Disposition', `attachment; filename="${plan.filename}"`);
         res.setHeader('Cache-Control', 'no-store');
         plan.sentAt = Date.now();
         res.end(plan.raw === undefined ? JSON.stringify(data) : plan.raw);
@@ -363,6 +365,10 @@ const server = http.createServer((req, res) => {
         res.setHeader('Content-Type', 'text/html'); res.end(copyFixture(url.searchParams.get('view')));
     } else if (url.pathname.startsWith('/copyapi/')) {
         const endpoint = url.pathname.slice('/copyapi/'.length);
+        if (req.method === 'GET' && ['download_backup', 'download_sub_backup', 'download_stubby_backup', 'download_singbox_backup', 'export_bundle'].includes(endpoint)) {
+            fixtureResponse(req, res, Object.fromEntries(url.searchParams), {});
+            return;
+        }
         if (req.method === 'POST') {
             const chunks = []; let size = 0;
             req.on('data', data => { size += data.length; assert.ok(size < 5000000); chunks.push(data); });
@@ -1973,7 +1979,7 @@ async function main() {
         fs.writeFileSync(path.join(artifacts, 'appearance-form.json'), JSON.stringify({ preview, colorPreview, requests: appearanceRequests }, null, 2));
         console.log('PASS real Argon Config form: picker/HEX sync, live colors, computed contrast, invalid HEX, exact save+CSRF, reload, isolated resets, narrow layout, failure recovery');
         }
-        if (!updateOnly && !copyOnly && !themeOnly) {
+        if (!focused || diagnosticsOnly || reliabilityOnly) {
         await cdp.call('Page.navigate', { url: base + '/diagnostics-form' }, sessionId);
         await wait('document.readyState', 'complete');
         await evaluate('document.getElementById("ps-leak-run").click()');
@@ -2198,7 +2204,7 @@ async function main() {
         fs.writeFileSync(path.join(artifacts, 'diagnostics-local.json'), JSON.stringify(localReport, null, 2));
         console.log('PASS real local Diagnostics: progressive Proxy → 500ms → DNS → 500ms → E2E, partial/full Blob export+refresh mirror, FAIL/error continuation, typed schema/HTML failures, cleared stale E2E fields, native deadlines and separate external observation');
         }
-        if (!diagnosticsOnly && !copyOnly && !themeOnly) {
+        if (!focused || updateOnly || reliabilityOnly) {
             for (const mode of ['older', 'newer', 'same']) {
                 await cdp.call('Page.navigate', { url: base + '/local-update-form?case=' + mode }, sessionId);
                 await wait('document.readyState', 'complete');
@@ -2241,6 +2247,45 @@ async function main() {
                 }
             }
             console.log('PASS real Local Update form: Update/Reinstall/older actions, multipart+CSRF, explicit reinstall flag, failure recovery and success lock');
+        }
+        if (!focused || reliabilityOnly || downloadsOnly) {
+            await navigateFixture(base + '/copy-form?view=import-export');
+            await evaluate(browserDownloadObserver);
+            const importOrigin = await evaluate('performance.timeOrigin');
+            const backupCases = [
+                ['auto', 'download_backup', 'podkop-auto-backup.conf'], ['sub', 'download_sub_backup', 'podkop-sub-backup.conf'],
+                ['stubby', 'download_stubby_backup', 'stubby-backup.txt'], ['singbox', 'download_singbox_backup', 'singbox-backup.json']
+            ];
+            queueFixtureReply('/copyapi/download_backup', { error: 'Backup not found', details: '/etc/config/podkop.auto-backup' }, { status: 404 });
+            await evaluate(`document.querySelector('[data-action="backup-auto"]').click()`);
+            await wait(`document.getElementById('ps-backup-download-status').textContent.includes('Backup not found')`, true);
+            assert.equal(await evaluate('fixtureDownloads.length'), 0);
+            let downloadCount = 0;
+            for (const [action, endpoint, filename] of backupCases) {
+                const raw = 'test ' + action + '\r\n' + String.fromCharCode(0) + 'end\n';
+                queueFixtureReply('/copyapi/' + endpoint, null, { raw, filename, contentType: 'application/octet-stream' });
+                await evaluate(`document.querySelector('[data-action="backup-${action}"]').click()`);
+                await wait('fixtureDownloads.length', ++downloadCount);
+                assert.deepEqual(await evaluate('fixtureDownloads.at(-1)'), { filename, text: raw });
+            }
+            await evaluate(`document.getElementById('ps-export-open').click()`);
+            const checkedValues = `[...document.querySelectorAll('#ps-export-list input:checked')].map(box=>box.value).join(',')`;
+            const selectedItems = await evaluate(checkedValues);
+            const clickExport = `document.getElementById('ps-export-confirm').click()`;
+            queueFixtureReply('/copyapi/export_bundle', null, { status: 403, contentType: 'text/html', raw: '<html>Login</html>' });
+            await evaluate(clickExport);
+            await wait(`document.querySelector('#ps-export-download-status pre')?.textContent`, 'HTTP 403\n<html>Login</html>');
+            assert.equal(await evaluate(`document.getElementById('ps-export-modal').style.display`), 'flex');
+            assert.equal(await evaluate(checkedValues), selectedItems);
+            const bundleName = '07.12.2026-podkop-tweaker-bundle-backup.json', bundleText = '{ "items": {} }\n';
+            const bundlePlan = queueFixtureReply('/copyapi/export_bundle', null, { raw: bundleText, filename: bundleName, contentType: 'application/octet-stream' });
+            await evaluate(clickExport);
+            await wait('fixtureDownloads.length', ++downloadCount);
+            assert.deepEqual(await evaluate('fixtureDownloads.at(-1)'), { filename: bundleName, text: bundleText });
+            assert.equal(bundlePlan.request.fields.items, selectedItems);
+            assert.equal(await evaluate(`document.getElementById('ps-export-modal').style.display`), 'none');
+            assert.equal(await evaluate('performance.timeOrigin'), importOrigin, 'no success or error navigated the document');
+            console.log('Import/Export browser checks: missing backup, four attachments, expired session and bundle retry PASS');
         }
         if (!focused || reliabilityOnly) {
             typographyReadFailure = appearanceReadFailure = true;
@@ -3198,6 +3243,7 @@ async function main() {
         if (!focused || themeOnly) fs.writeFileSync(path.join(artifacts, 'computed-colors.json'), JSON.stringify(reports, null, 2));
         assert.equal(heldFixtureReplies.size, 0, 'all controlled HTTP replies must finish before fixture shutdown');
         for (const [endpoint, queue] of fixtureReplyQueues) assert.equal(queue.length, 0, endpoint + ': every planned fixture reply must be consumed');
+        if (downloadsOnly) return;
         console.log(copyOnly ? 'Native clipboard checks: PASS (including displayed subscription journal snapshots and IO diagnostics)' : updateOnly ? 'Native Local Update checks: PASS' : diagnosticsOnly ? 'Native Diagnostics checks: PASS (progressive local Run All, errors/deadlines/log export, separate external DNS and Podkop navigation)' : reliabilityOnly ? 'Native reliability checks: PASS (typed autostart, Stubby result/modal/restart proof, Fragment footer geometry, subscription journal, mobile, multipart and scheduling)' : `Native browser theme checks: PASS (${reports.length} scheme/profile scenarios + Argon 3 live modes${themeOnly ? '' : ' + real forms'}; artifacts in ${path.relative(root, artifacts)})`);
     } catch (error) {
         runFailure = error;
