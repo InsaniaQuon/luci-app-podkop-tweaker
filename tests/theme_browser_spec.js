@@ -1239,6 +1239,52 @@ async function main() {
             };
             try {
                 brokenSchedule = false;
+                const unresolved = ['First', 'LongName'.repeat(20), 'Third'].map((name, index) =>
+                    ({name, index, url: 'https://subscription.fixture.test/list', binding: ''}));
+                const main = sectionState({direct: true}).sections[0];
+                main.slots.push({index: 1, proxy});
+                queueFixtureReply('/copyapi/subscription_state', {sections: [
+                    main, {name: 'Old section', proxy_config_type: 'No active slots', slots: {}, slot_count: 0, unresolved}
+                ]});
+                await navigateFixture(base + '/copy-form?view=subscriptions');
+                await wait('document.querySelectorAll(".ps-sub-unresolved").length', 3);
+                for (const width of [320, 1440]) {
+                    await cdp.call('Emulation.setDeviceMetricsOverride', {width, height: 1100, deviceScaleFactor: 1, mobile: false}, sessionId);
+                    const {actions: sizes, rows} = await evaluate(`(() => {
+                        const actions = [...document.querySelectorAll('.ps-sub-slot-sub .btn')].map(button => {
+                            const box = button.getBoundingClientRect();
+                            button.style.zoom = '1';
+                            const original = button.getBoundingClientRect();
+                            button.style.removeProperty('zoom');
+                            return {caption: button.textContent, width: box.width, height: box.height,
+                                originalWidth: original.width, originalHeight: original.height};
+                        });
+                        const rows = [...document.querySelectorAll('.ps-sub-unresolved')].map(row => {
+                            const header = row.closest('.ps-sub-section').querySelector('.ps-sub-section-name').getBoundingClientRect();
+                            const label = row.querySelector('span'), button = row.querySelector('button');
+                            const text = label.getBoundingClientRect(), box = button.getBoundingClientRect();
+                            const rowBox = row.getBoundingClientRect();
+                            return {aligned: Math.abs(text.left - header.left) < 1, wrapped: label.scrollWidth <= label.clientWidth + 1,
+                                gap: box.left - text.right, inset: rowBox.right - box.right, column: (box.left - rowBox.left) / rowBox.width,
+                                caption: button.textContent, width: box.width, height: box.height, top: box.top, bottom: box.bottom};
+                        });
+                        return {actions, rows};
+                    })()`);
+                    assert.deepEqual(sizes.map(button => button.caption), ['Update', 'Change', 'Detach', 'Attach subscription']);
+                    for (const button of sizes) {
+                        assert.ok(Math.abs(button.width - 0.8 * button.originalWidth) < 2, button.caption + ': reduced width');
+                        assert.ok(Math.abs(button.height - 0.8 * button.originalHeight) < 2, button.caption + ': reduced height');
+                    }
+                    const detach = sizes.find(button => button.caption === 'Detach');
+                    for (const [i, row] of rows.entries()) {
+                        assert.ok(row.aligned && row.wrapped && row.gap >= 7 && row.inset >= 15, `unresolved text and button fit at ${width}px`);
+                        assert.equal(row.caption, 'Detach');
+                        assert.ok(Math.abs(row.width - detach.width) < 1 && Math.abs(row.height - detach.height) < 1, 'same size as main Detach');
+                        if (width === 1440) assert.ok(row.column > 0.2 && row.column < 0.35, 'left-hand action column');
+                        if (i) assert.ok(row.top - rows[i - 1].bottom >= 10, 'adjacent Detach buttons have visible space');
+                    }
+                }
+                report.push({name: 'Three unresolved rows at 320px and 1440px'});
                 for (const action of actions) {
                     await load(action);
                     const failed = responseFor(action, 'failure'), failure = await send(action, failed);

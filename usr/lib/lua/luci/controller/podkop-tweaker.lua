@@ -1,9 +1,9 @@
 -- Author: InsaniaQuon
--- Podkop Tweaker | v4.15.1 | 07.12.2026 | Stable subscription ownership
+-- Podkop Tweaker | v4.16.0 | 07.12.2026 | Automatic subscription deletion sync
 
-local APP_VERSION = "4.15.1"
+local APP_VERSION = "4.16.0"
 -- Bump when UI assets change within the same unpublished release train.
-local ASSET_REVISION = "1"
+local ASSET_REVISION = "4"
 
 local H = require("podkop-tweaker.http")
 local PDK = require("podkop-tweaker.api_podkop")
@@ -223,6 +223,8 @@ function index()
 
     entry({"admin", "services", "podkop-tweaker", "api", "subscription_state"},
         call("api_subscription_state")).leaf = true
+    entry({"admin", "services", "podkop-tweaker", "api", "subscription_sync_enable"},
+        call("api_subscription_sync_enable")).leaf = true
 
     entry({"admin", "services", "podkop-tweaker", "api", "subscription_fetch"},
         call("api_subscription_fetch")).leaf = true
@@ -316,7 +318,10 @@ local function render_page(template_name, extra)
     elseif media:find("bootstrap", 1, true) then
         theme = "bootstrap"
     end
+    local sync = require("podkop-tweaker.subscription_sync").status()
     local vars = {
+        setup_subscription_sync = sync=="off" or sync=="repair",
+        subscription_sync_unknown = not sync,
         app_version = APP_VERSION,
         asset_version = asset_version,
         csrf_token = H.ensure_csrf_token(),
@@ -470,6 +475,7 @@ end
 -- === Subscriptions ===
 
 function api_subscription_state() json_api(false, SUB.subscription_state) end
+function api_subscription_sync_enable() json_api(true, require("podkop-tweaker.subscription_sync").enable) end
 function api_download_sub_backup() return SUB.download_sub_backup() end
 
 function api_subscription_fetch()

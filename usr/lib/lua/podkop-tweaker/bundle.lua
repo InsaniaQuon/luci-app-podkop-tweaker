@@ -71,6 +71,7 @@ function M.export_item(name)
         if type(subs) ~= "table" then
             return nil, "Cannot read selected subscriptions", { status = 500, path = SRV.SUBS_FILE, details = err }
         end
+        subs[".sync_inventory"] = nil -- deletion evidence is local to this router
         return { data = subs }
     end
     return nil, "Unknown item", { status = 400 }
@@ -183,8 +184,9 @@ local function apply_subs(data, env)
     -- Preserve version, unknown metadata and keyed fields inside sections,
     -- settings and associations. Normalize only the known numeric slot span.
     local clean = copy_table(data)
+    clean[".sync_inventory"] = nil
     for key, val in pairs(data) do
-        if key ~= "version" then
+        if key ~= "version" and key ~= ".sync_inventory" then
             if key == "settings" then
                 if val ~= nil and type(val) ~= "table" then
                     return false, "Invalid subscriptions settings"

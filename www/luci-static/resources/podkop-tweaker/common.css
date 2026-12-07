@@ -221,6 +221,10 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-sub-section-meta{font-size:12px;color:var(--ps-text-dim);margin-left:8px}
 .ps-sub-slot{padding:12px 16px;background:var(--ps-bg-inset);color:var(--ps-text);border-bottom:1px solid var(--ps-border)}
 .ps-sub-slot:last-child{border-bottom:none}
+.ps-sub-unresolved{display:grid;grid-template-columns:minmax(0,clamp(12rem,27%,24rem)) max-content;align-items:center;gap:8px;padding-block:6px;font-size:13px}
+.ps-sub-unresolved>span{white-space:normal;overflow-wrap:anywhere}
+/* Scale the theme's button and its layout box together in every connection row. */
+#ps-subs-content .ps-sub-slot .btn{zoom:80%}
 .ps-sub-slot-info{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;flex-wrap:wrap}
 .ps-sub-slot-num{font-weight:700;color:var(--ps-text-dim);font-size:13px}
 .ps-sub-slot-name{font-weight:600;font-size:14px;color:var(--ps-text)}

@@ -571,7 +571,7 @@ function M.backup_to(source, target, required)
         if errno == 2 and not required then return true end
         return false, err or "Cannot read backup source"
     end
-    return M.write_file_atomic(target, bytes, { suffix = ".tmp" })
+    return M.write_file_atomic(target, bytes, { suffix = ".tmp", mode = source == M.SUBS_FILE and "600" or nil })
 end
 
 local function backup_snapshot(svc, name, bytes)

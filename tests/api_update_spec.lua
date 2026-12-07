@@ -34,6 +34,7 @@ local function begin(options)
     end }
     H.begin({ sys = sys, failures = options.failures, execute = options.execute,
         popen = function(cmd)
+            if cmd:find("subscription_sync.lua install",1,true) and options.install_sync then return options.install_sync() end
             if cmd:find("gzip -dc", 1, true) then return tar .. "\nPT_GZIP_EXIT:" .. (options.gzip_fail and "1" or "0") .. "\n" end
             if cmd:find("curl", 1, true) then return (options.download or "archive") .. "\nPT_CURL_EXIT:" .. tostring(options.curl_exit or 0) .. "\n" end
             return ""
@@ -53,6 +54,25 @@ end
 after_each(function() H.finish() end)
 
 describe("update metadata and application", function()
+    for _, source in ipairs({"local","git"}) do
+        it("runs automatic setup from the installed bytes after "..source.." application",function()
+            local path="usr/lib/lua/podkop-tweaker/subscription_sync.lua"
+            local entries={{path=C,content='local APP_VERSION = "4.16.0"\n'},{path=path,content="new CLI"}}
+            local calls=0
+            local update=begin({entries=entries,git=source=="git",install_sync=function()
+                calls=calls+1
+                assert.equal("new CLI",H.vfs_read("/"..path))
+                return source=="git" and "cannot start\nPT_EXIT:1\n" or "\nPT_EXIT:0\n"
+            end})
+            local response
+            if source=="git" then response=update.git_update(URL)
+            else prepare(update); response=update.apply() end
+            assert.is_true(response.success)
+            assert.equal(1,calls)
+            if source=="git" then assert.matches("cannot start",response.sync_warning)
+            else assert.is_nil(response.sync_warning) end
+        end)
+    end
     it("accepts a bounded archive, writes a manifest and compares versions", function()
         local update = begin()
         assert.same({ success = true, current_version = "4.6.0", archive_version = "4.7.0", can_update = true, same_version = false }, update.upload_binary("archive", NAME))

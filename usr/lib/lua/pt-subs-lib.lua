@@ -209,6 +209,7 @@ local function node_key(link)
     end
     return base
 end
+M.node_key = node_key
 
 local function index_unique(index, key, value)
     if key then
@@ -282,7 +283,7 @@ function M.legacy_history(section, proxy_type)
                 end
             end
         end
-        if unavailable then return false end
+        if unavailable then return false,"Cannot verify legacy Podkop backup history" end
         return history[name]
     end
 end
@@ -340,7 +341,7 @@ function M.read_subs(subs_file)
     if not subs then return nil, "Invalid subscriptions JSON" end
     local ok, type_err = validate_subs(subs)
     if not ok then return nil, type_err end
-    return subs
+    return subs, nil, data
 end
 
 local function subs_bytes(subs)
@@ -899,7 +900,7 @@ end
 -- replaced. Apply subsequently serializes the translated key. Keeping the
 -- alias reserved also prevents a later unrelated node reusing the old name.
 -- Caller holds subscriptions -> podkop; wrapper Apply holds podkop -> tweaker.
-local function protect_legacy(subs, path, sec, pos, entry, id)
+local function prepare_legacy(subs, sec, pos, entry, id)
     if entry.binding_id then return true end
     local u = require("luci.model.uci").cursor()
     local settings, err = u:get_all("podkop-tweaker","settings")
@@ -945,9 +946,16 @@ local function protect_legacy(subs, path, sec, pos, entry, id)
     subs[".wrapper_aliases"] = subs[".wrapper_aliases"] or {}
     subs[".wrapper_aliases"][key] = id
     entry.binding_id,entry.binding_key = id,node_key(link)
-    return M.write_subs(subs,path)
+    return true
 end
 
+M.prepare_legacy = prepare_legacy
+local function protect_legacy(subs, path, sec, pos, entry, id)
+    if entry.binding_id then return true end
+    local ok, err = prepare_legacy(subs,sec,pos,entry,id)
+    if not ok or not entry.binding_id then return ok,err end
+    return M.write_subs(subs,path)
+end
 M.protect_legacy = protect_legacy
 
 function M.update_all_subscriptions(subs_file, log_file, log_max, mode, target)
@@ -1236,6 +1244,17 @@ function M.attach_subscription(subs_file, log_file, log_max, section_name, slot_
                 entry.binding_key = node_key(new_link)
                 entry.subscription_url, entry.proxy_name = subscription_url, proxy_name
                 entry.last_updated = os.date("%H:%M %d.%m.%Y") .. " (manual)"
+                -- An unchanged-link Attach does not restart Podkop. Record its
+                -- new owner only for a node already proven in the baseline.
+                local baseline=subs[".sync_inventory"]
+                if live==new_link and type(baseline)=="table" and baseline.version==1 and
+                    type(baseline.nodes)=="table" and type(baseline.owners)=="table" then
+                    local counts=baseline.nodes[section_name]
+                    local claims=baseline.owners[section_name]
+                    if type(counts)=="table" and counts[entry.binding_key]==1 and type(claims)=="table" then
+                        claims[entry.binding_key]=entry.binding_id
+                    end
+                end
                 local stage, stage_err = M.stage_subs(subs, subs_file)
                 if not stage then return { error = "Failed to save data", details = stage_err } end
                 local changed = live ~= new_link

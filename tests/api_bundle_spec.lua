@@ -70,6 +70,18 @@ after_each(function()
 end)
 
 describe("api_bundle.import preconditions", function()
+    it("keeps local deletion evidence out of exports and discards imported baselines",function()
+        local api=begin_bundle({})
+        local original={ future="keep",[".sync_inventory"]={version=1} }
+        H.vfs_write(SUBS,json.stringify(original))
+        local exported=require("podkop-tweaker.bundle").export_item("subs").data
+        assert.same({future="keep"},exported)
+        assert.same(original,json.parse(H.vfs_read(SUBS)))
+        local result=api.import(bundle_str({subs={data=original}}),nil,nil)
+        assert.is_true(result.results.subs.ok)
+        assert.is_nil(json.parse(H.vfs_read(SUBS))[".sync_inventory"])
+        assert.same(original,json.parse(H.vfs_read(SUBS..".bundle-backup")))
+    end)
     it("empty content everywhere -> exact error", function()
         local BND = begin_bundle({})
         assert.same({ error = "Bundle content is empty" }, BND.import("", nil, nil))

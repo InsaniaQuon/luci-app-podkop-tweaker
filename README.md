@@ -34,10 +34,11 @@ Only the stack above has been tested. Engine builds older than **1.14.4-r28** ar
 
 ## Installation
 
-Extract the release archive to the router root filesystem:
+Install the release archive on the router (including subscription sync and its boot service):
 
 ```sh
-tar -xzf luci-app-podkop-tweaker-vX.Y.Z.tar.gz -C /
+tar -xzf luci-app-podkop-tweaker-vX.Y.Z.tar.gz -C / &&
+    /usr/bin/lua /usr/lib/lua/podkop-tweaker/subscription_sync.lua install
 ```
 
 No ipk package build required — files are copied as-is. Restart the web interface

@@ -53,6 +53,7 @@ function setup(view, urls, transport = {}) {
         closest() { return this.attrs['data-section'] ? this : null; }
     }
     const get = id => elements[id] ||= new Element();
+    if (transport.syncSetup) get('ps-sync-setup').setAttribute('data-url', '/sync');
     class XHR {
         constructor() { requests.push(this); this.headers = {}; this.status = 0; this.readyState = 0; this.responseText = ''; this.sendCalls = 0; }
         open(method, url) { this.method = method; this.url = url; }
@@ -136,6 +137,29 @@ function assertRetainedBody(failures, expected) {
 const subUrls = { state: '/state', settings_read: '/settings', settings_save: '/settings/save', auto_status: '/auto/status',
     read_log: '/log', fetch: '/fetch', attach: '/attach', detach: '/detach', update_all: '/all', service_status: '/service' };
 function subscriptions(transport) { return setup('subscriptions', { ...subUrls }, transport); }
+
+{
+    const s = subscriptions();
+    s.last('/state').reply({ deletion_sync: 'off', sections: [{ name: 'removed', slots: {}, slot_count: 0,
+        proxy_config_type: 'No active slots', unresolved: [{ name: 'Corrino', url: 'https://s', index: 4, binding: '' }] }] });
+    const markup = s.get('ps-subs-content').innerHTML;
+    assert.match(markup, /No active slots &middot; 1 saved subscription</);
+    assert.match(markup, /Unresolved: Corrino<\/span>.*aria-label="Detach Corrino".*data-index="4".*unresolved=1.*>Detach<\/button>/);
+    s.get('ps-subs-refresh').click();
+    s.last('/state').reply({ deletion_sync: 'on', sections: {}, section_count: 0 });
+    assert.match(s.get('ps-subs-content').innerHTML, /No proxy sections/);
+    assert.equal(s.last('/sync'), undefined);
+}
+{
+    const s = setup('about', {}, { syncSetup: true });
+    const request = s.last('/sync');
+    assert.equal(request.method, 'POST');
+    assert.match(request.body, /token=token/);
+    request.ontimeout();
+    assert.match(s.get('ps-sync-setup').textContent, /setup was not confirmed/);
+    s.tick(60000);
+    assert.equal(s.requests.filter(r => r.url === '/sync').length, 1);
+}
 
 const typographyUrls = { typography: '/typography', save: '/typography/save', reset: '/typography/reset', reinject: '/typography/reinject',
     appearance: '/appearance', appearanceSave: '/appearance/save', appearanceReset: '/appearance/reset', appearanceColorsReset: '/appearance/colors' };

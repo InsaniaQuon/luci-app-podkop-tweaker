@@ -338,6 +338,7 @@ window.PT = {
     }
 
     function renderSections(data) {
+        if (data.sync_error) globalOutcome(String(data.sync_error), 'error');
         loadingEl.style.display = 'none';
         errorEl.style.display = 'none';
         contentEl.style.display = '';
@@ -366,6 +367,15 @@ window.PT = {
 
     function fetchState(cb) {
         PT.getJson(PT.urls.state, function(data, status) {
+            // luci.jsonc emits {} for an empty Lua array. Accept it only with
+            // the server's explicit zero count, including a removed section.
+            function empty(value) {
+                return value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length;
+            }
+            if (data && data.section_count === 0 && empty(data.sections)) data.sections = [];
+            if (data && Array.isArray(data.sections)) data.sections.forEach(function(sec) {
+                if (sec && sec.slot_count === 0 && empty(sec.slots)) sec.slots = [];
+            });
             var valid = data && !data.error && Array.isArray(data.sections) && data.sections.every(function(sec) {
                 return sec && typeof sec.name === 'string' && Array.isArray(sec.slots) && sec.slots.every(function(slot) {
                     return slot && typeof slot.index === 'number' && slot.index >= 0
@@ -421,11 +431,16 @@ window.PT = {
         var typeLabel = sec.proxy_config_type === 'url' ? 'Single URL'
             : sec.proxy_config_type === 'urltest' ? 'URLTest'
             : sec.proxy_config_type === 'selector' ? 'Selector' : PT.escapeHtml(sec.proxy_config_type);
+        var unresolved = Array.isArray(sec.unresolved) ? sec.unresolved : [];
+        var countLabel = sec.slots.length + (sec.slots.length === 1 ? ' proxy' : ' proxies');
+        if (!sec.slots.length && unresolved.length) {
+            countLabel = unresolved.length + (unresolved.length === 1 ? ' saved subscription' : ' saved subscriptions');
+        }
 
         var html = '<div class="ps-sub-section">';
         html += '<div class="ps-sub-section-header">';
         html += '<span class="ps-sub-section-name">' + PT.escapeHtml(sec.name) + '</span>';
-        html += '<span class="ps-sub-section-meta">&mdash; ' + typeLabel + ' &middot; ' + sec.slots.length + ' proxy(ies)</span>';
+        html += '<span class="ps-sub-section-meta">&mdash; ' + typeLabel + ' &middot; ' + countLabel + '</span>';
         html += '</div>';
 
         for (var i = 0; i < sec.slots.length; i++) {
@@ -460,11 +475,13 @@ window.PT = {
             html += '</div>';
             html += '</div>';
         }
-        (Array.isArray(sec.unresolved) ? sec.unresolved : []).forEach(function(record) {
-            html += '<div>Unresolved subscription: ' + PT.escapeHtml(record.name || record.url)
-                + ' <button class="btn cbi-button ps-sub-btn-detach" data-section="' + PT.escapeAttr(sec.name)
+        unresolved.forEach(function(record) {
+            var label = record.name || record.url;
+            html += '<div class="ps-sub-slot ps-sub-unresolved"><span>Unresolved: ' + PT.escapeHtml(label) + '</span>'
+                + '<button type="button" class="btn cbi-button ps-sub-btn-detach" aria-label="Detach '
+                + PT.escapeAttr(label) + '" data-section="' + PT.escapeAttr(sec.name)
                 + '" data-index="' + Number(record.index) + '" data-owner="' + PT.escapeAttr('&unresolved=1'
-                    + ownerFields('', record.binding, record.url, record.name)) + '">Detach unresolved association</button></div>';
+                    + ownerFields('', record.binding, record.url, record.name)) + '">Detach</button></div>';
         });
         html += '</div>';
         return html;
@@ -713,8 +730,8 @@ window.PT = {
                 if (!error && data && data.success === true && !unknown) {
                     var journal = journalNotice(data);
                     var role = operationFailure(data) ? 'error' : journal ? 'warning' : 'success';
-                    notice('Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
-                    loadSectionState(section);
+                      notice('Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
+                    if (unresolved) loadStateSilent(); else loadSectionState(section);
                 } else {
                     var message = unknown ? (data && data.applied === true ? 'Detach applied; finishing result unknown. ' : 'Detach result unknown. ') + 'Inspect sections and reload before another change.' :
                         data && data.applied === true ? 'Detach was applied, but finishing failed.' : data && data.error || error && error.message || 'Invalid response';

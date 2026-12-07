@@ -773,6 +773,17 @@ window.PT = window.PT || {};
 	});
 	PT.applyAppearance(initialAppearance);
 	PT.detectScheme();
+	// Older Local/Git receivers only copy files. Their automatic return to
+	// any Tweaker page finishes setup through the authenticated POST adapter.
+	var setupNotice = document.getElementById('ps-sync-setup');
+	var setupUrl = setupNotice && setupNotice.getAttribute('data-url');
+	if (setupUrl && PT.csrf && !setupNotice.getAttribute('data-requested')) {
+		setupNotice.setAttribute('data-requested', '1');
+		PT.postJson(setupUrl, '', function (data, error) {
+			if (error || !data || data.success !== true)
+				PT.setErr(setupNotice, 'Subscription sync setup was not confirmed.', error && (error.details || error.message));
+		}, 15000);
+	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', PT.initCopyButtons);
 	else PT.initCopyButtons();
 

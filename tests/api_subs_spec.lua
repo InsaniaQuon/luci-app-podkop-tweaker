@@ -170,7 +170,7 @@ describe("api_subs.subscription_state", function()
     it("empty world -> empty sections", function()
         H.begin({})
         local r = H.reload("podkop-tweaker.api_subs").subscription_state()
-        assert.same({ sections = {} }, r)
+        assert.same({ sections = {},section_count=0,deletion_sync="off" }, r)
     end)
 end)
 

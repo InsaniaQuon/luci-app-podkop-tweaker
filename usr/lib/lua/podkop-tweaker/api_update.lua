@@ -190,13 +190,25 @@ function M.upload_binary(file_data, file_name)
 end
 
 -- Shared apply pipeline: copy files, drop deprecated orphans, clean tmp + caches, restart uhttpd
-local function apply_extracted(extract_dir, tmp_dir, relaxed, files)
+local function apply_extracted(extract_dir, tmp_dir, relaxed, files, archive_ver)
     local sys = require("luci.sys")
     local copied, err = S.apply_files_from_dir(extract_dir, relaxed, files)
     if err then return copied, err end
     cleanup_deprecated()
     cleanup_tmp(tmp_dir)
     sys.exec("rm -rf /tmp/luci-modulecache 2>/dev/null")
+    -- Use the newly installed CLI, not a module cached by the receiver.
+    -- A downgrade or a partial archive cannot invoke a leftover CLI.
+    local sync_path = "usr/lib/lua/podkop-tweaker/subscription_sync.lua"
+    if not LIB.version_lt(archive_ver, "4.16.0") then
+        for _, path in ipairs(files) do
+            if path == sync_path then
+                local ok, detail = SRV.exec_checked("/usr/bin/lua /" .. sync_path .. " install")
+                if not ok then return copied, nil, "Subscription sync setup unconfirmed: " .. tostring(detail) end
+                break
+            end
+        end
+    end
     return copied
 end
 
@@ -224,13 +236,14 @@ local function apply(reinstall_raw)
         return { error = "Archive version is not newer than installed" }
     end
 
-    local copied, apply_err = apply_extracted(extract_dir, tmp_dir, false, files)
+    local copied, apply_err, sync_warning = apply_extracted(extract_dir, tmp_dir, false, files, archive_ver)
     if apply_err then return { success = false, error = "Update application failed", details = apply_err, files_copied = copied, staging_retained = true } end
 
     local response = {
         success = true,
         new_version = archive_ver,
-        files_copied = copied
+        files_copied = copied,
+        sync_warning = sync_warning
     }
     if reinstall then response.reinstalled = true end
     return response
@@ -351,14 +364,15 @@ local function git_update(download_url, force_raw)
         return { error = "Archive version is not newer than installed" }
     end
 
-    local copied, apply_err = apply_extracted(tmp_dir, tmp_dir, true, files)
+    local copied, apply_err, sync_warning = apply_extracted(tmp_dir, tmp_dir, true, files, archive_ver)
     if apply_err then return { success = false, error = "Update application failed", details = apply_err, files_copied = copied, staging_retained = true } end
     os.remove(CHECK_CACHE_FILE)
 
     return {
         success = true,
         new_version = archive_ver,
-        files_copied = copied
+        files_copied = copied,
+        sync_warning = sync_warning
     }
 end
 

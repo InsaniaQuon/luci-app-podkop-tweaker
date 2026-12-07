@@ -9,6 +9,21 @@ local NET = require("podkop-tweaker.net")
 
 local M = {}
 
+-- A failed foreach() is not proof that a section was removed. Check the
+-- whole package before presenting or detaching a record without a live row.
+local function no_live_slots(name)
+    local all,err=require("luci.model.uci").cursor():get_all("podkop")
+    if err or type(all)~="table" or not next(all) then return nil,"Cannot verify Podkop sections" end
+    local sec=all[name]
+    if not sec then return true end
+    if type(sec)~="table" or sec[".name"]~=name then return nil,"Invalid Podkop section" end
+    if sec[".type"]~="section" or sec.connection_type~="proxy" then return true end
+    local field=({url="proxy_string",urltest="urltest_proxy_links",selector="selector_proxy_links"})[sec.proxy_config_type]
+    if not field then return true end
+    local links=sec[field]
+    return links==nil or links=="" or type(links)=="table" and next(links)==nil
+end
+
 local function with_subscriptions(fn, lock_podkop)
     local response, progress = nil, {}
     local result, err, uncertain = SRV.with_lock("subscriptions", function()
@@ -53,6 +68,20 @@ function M.subscription_state()
     local sections = S.get_proxy_sections()
 
     local result = {}
+    local seen = {}
+    for _,sec in ipairs(sections) do seen[sec.name]=true end
+    for name,slots in pairs(subs) do
+        if not seen[name] and name~="settings" and LIB.sanitize_section_name(name) and type(slots)=="table" then
+            for i,entry in pairs(slots) do
+                if type(i)=="number" and type(entry)=="table" and entry.subscription_url then
+                    local absent,why=no_live_slots(name)
+                    if not absent then return {error=why or "Podkop sections changed; refresh"} end
+                    sections[#sections+1]={name=name,proxy_config_type="No active slots",proxy_links={}}
+                    break
+                end
+            end
+        end
+    end
     for _, sec in ipairs(sections) do
         local sec_data = {
             name = sec.name,
@@ -83,10 +112,12 @@ function M.subscription_state()
                 })
             end
         end
+        sec_data.slot_count=#sec_data.slots
         table.insert(result, sec_data)
     end
 
-    return { sections = result }
+    local sync,why=require("podkop-tweaker.subscription_sync").status()
+    return { sections = result, section_count=#result, deletion_sync=sync, sync_error=not sync and why or nil }
 end
 
 function M.subscription_fetch(sub_url)
@@ -144,7 +175,12 @@ function M.subscription_detach(section_name, slot_index, expected, unresolved)
         local slots, slots_err = S.subscription_slots(subs, section_name)
         if not slots then return { error = slots_err } end
         local section = S.current_section(section_name)
-        if not section then return {error="Proxy section changed; refresh"} end
+        if not section then
+            if not unresolved then return {error="Proxy section changed; refresh"} end
+            local absent,why=no_live_slots(section_name)
+            if not absent then return {error=why or "Podkop sections changed; refresh"} end
+            section={proxy_links={}}
+        end
         local store
         if unresolved then
             local _,positions=S.resolve_slots(slots,section.proxy_links,S.legacy_history(section_name,section.proxy_config_type))
