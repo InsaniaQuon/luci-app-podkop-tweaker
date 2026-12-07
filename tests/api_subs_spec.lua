@@ -507,7 +507,7 @@ describe("api_subs.update_all", function()
     it("updated: real pipeline replaces link, restarts, logs", function()
         local SUB = begin_subs(mktemp_world(nil))
         H.vfs_write(SUBS, SUB_ENTRY)
-        H.vfs_write("/tmp/pt-fixed", "vless://fresh@f:443#OldName\n")
+        H.vfs_write("/tmp/pt-fixed", "vless://old@srv:443?type=xhttp#OldName\n")
         local r = SUB.update_all()
         assert.is_true(r.success)
         assert.equal(1, r.updated)
@@ -515,7 +515,7 @@ describe("api_subs.update_all", function()
         assert.equal(0, r.failed)
         assert.is_true(r.restarted)
         assert.is_true(r.verification_required)
-        assert.truthy(H.vfs_read(CFG):find("vless://fresh@f:443#OldName", 1, true))
+        assert.truthy(H.vfs_read(CFG):find("vless://old@srv:443?type=xhttp#OldName", 1, true))
         assert.equal(1, restart_count())
         assert.truthy(H.vfs_read(LOG):find("updated=1", 1, true))
         local subs = require("pt-subs-lib").read_subs(SUBS)
@@ -625,7 +625,7 @@ end)
 
 describe("subscription mutation IO and lock outcomes", function()
     local state = '{"main":[{"subscription_url":"https://sub/1","proxy_name":"OldName"}]}'
-    local fresh = "vless://fresh@f:443#OldName"
+    local fresh = "vless://old@srv:443?type=xhttp#OldName"
 
     for _, action in ipairs({ "Detach", "options Save", "log Save" }) do
         for _, operation in ipairs({ "write", "close", "rename" }) do
@@ -799,7 +799,7 @@ describe("subscription release failures preserve actual outcomes", function()
     local state = '{"version":7,"main":[{"subscription_url":"https://sub/1","proxy_name":"OldName"}]}'
     local sub_lock = "/var/lock/podkop-tweaker-subscriptions.lock"
     local podkop_lock = "/var/lock/podkop-tweaker-podkop.lock"
-    local fresh = "vless://fresh@f:443#OldName"
+    local fresh = "vless://old@srv:443?type=xhttp#OldName"
 
     local mutations = {
         { name = "settings", call = function(api) return api.settings_save(nil, nil, nil, "19", true) end },
@@ -985,7 +985,7 @@ describe("subscription network-wait reconciliation", function()
     local state = '{"version":9,"future":{"flag":"keep"},"settings":{"auto_update_interval":4,' ..
         '"auto_update_start":"01:30","auto_update_on_restart":true,"log_display_count":7,"future":"keep"},' ..
         '"main":[{"subscription_url":"https://sub/1","proxy_name":"OldName","future":"entry"}]}'
-    local fresh = "vless://fresh@f:443#OldName"
+    local fresh = "vless://old@srv:443?type=xhttp#OldName"
 
     local function update_interleaved(callback)
         local api, called
@@ -1107,7 +1107,7 @@ describe("subscription network-wait reconciliation", function()
     end)
 
     it("visits an association after a null/false slot and preserves that slot index", function()
-        local api = begin_subs(mktemp_world("vless://fresh@f:443#b"))
+        local api = begin_subs(mktemp_world("vless://b@x:2?type=xhttp#b"))
         H.vfs_write(SUBS, '{"version":6,"multi":[null,{"subscription_url":"https://sub/1","proxy_name":"b","future":"keep"}]}')
         local response = api.update_all()
         assert.is_true(response.success)
@@ -1118,6 +1118,151 @@ describe("subscription network-wait reconciliation", function()
         assert.equal("keep", data.multi[2].future)
         assert.equal(6, data.version)
         assert.truthy(H.vfs_read(CFG):find(LINK_A, 1, true))
+    end)
+end)
+
+describe("subscription-owned FinalMask", function()
+    local old = "vless://k@koga:443?type=tcp#Koga-old"
+    local new = "vless://k@koga:443?type=xhttp#Koga-new"
+    local peer, bare = "vless://p@peer:443#Peer", "vless://b@bare:443#Bare"
+    local url = "https://provider.test/shared"
+    local function file(links)
+        local lines = {"config section 'main'", " option proxy_config_type 'urltest'", " option connection_type 'proxy'"}
+        for _,link in ipairs(links) do lines[#lines+1]=" list urltest_proxy_links '"..link.."'" end
+        return table.concat(lines,"\n").."\n"
+    end
+    local rules = '{"rules":{"main:Koga-old":"podkop-engine","main:Peer":"tlshello-6-98"},"tcp":false,"record":true,"delay":"500ms"}'
+    local function world(fetch)
+        local api = begin_subs({uci={podkop={H.sec("main","section",{connection_type="proxy",proxy_config_type="urltest",
+            urltest_proxy_links={peer,bare,old}})},["podkop-tweaker"]={H.sec("settings","settings",{outbound_wrapper_v1=rules})}},
+            popen=function(cmd) if cmd:find("curl ",1,true) then return fetch().."\nPT_CURL_EXIT:0\n" end end})
+        H.vfs_write(CFG,file({peer,bare,old}))
+        H.vfs_write(SUBS,'{"main":[{"subscription_url":"'..url..'","proxy_name":"Peer"},false,{"subscription_url":"'..url..'","proxy_name":"Koga-old"}]}')
+        return api
+    end
+    local function inventory(links)
+        local s=require("pt-subs-lib")
+        local cfg={outbounds={}}
+        for i,link in ipairs(links) do
+            local p=s.parse_proxy_link(link)
+            cfg.outbounds[i]={tag="main-"..i.."-out",type="vless",server=p.server,server_port=443,
+                uuid=link:match("//([^@]+)@"),tls={enabled=true}}
+        end
+        local sections={main=H.sec("main","section",{connection_type="proxy",proxy_config_type="urltest",urltest_proxy_links=links})}
+        return require("podkop-tweaker.outbound_wrapper").inventory(cfg,sections,s.json_parse(rules),assert(s.read_subs(SUBS)))
+    end
+    for _,mode in ipairs({"single","manual","auto"}) do
+        it(mode.." follows the same owner across rename and reorder during fetch",function()
+            local api=world(function()
+                local moved={old,bare,peer}
+                H.state().uci.podkop[1].urltest_proxy_links=moved
+                H.vfs_write(CFG,file(moved))
+                return peer.."\n"..new
+            end)
+            local s=require("pt-subs-lib")
+            local r
+            if mode=="single" then
+                r=api.subscription_attach("main","2","","","",{link=old,url=url,name="Koga-old",binding=""},"update")
+            else r=s.finish_subscription_update(s.update_all_subscriptions(SUBS,LOG,25,mode)) end
+            assert.is_true(r.success)
+            assert.equal(1,r.updated)
+            assert.equal(0,r.failed)
+            assert.equal(file({new,bare,peer}),H.vfs_read(CFG))
+            local slots=assert(s.read_subs(SUBS)).main
+            assert.equal("Koga-new",slots[3].proxy_name)
+            assert.is_string(slots[3].binding_id)
+            local rows=inventory({new,bare,peer})
+            assert.equal(3,#rows)
+            assert.equal("main-1-out",rows[1].tag)
+            assert.equal("podkop-engine",rows[1].saved_preset)
+            assert.is_nil(rows[2].wanted)
+            assert.equal("tlshello-6-98",rows[3].saved_preset)
+            assert.equal(rules,H.state().uci["podkop-tweaker"][1].outbound_wrapper_v1)
+            assert.equal(1,restart_count())
+        end)
+    end
+    it("refuses duplicate candidates and a singleton that only reuses the name",function()
+        local payload=new.."\n"..new:gsub("Koga%-new","Copy")
+        local api=world(function() return payload end)
+        local before=H.vfs_read(SUBS)
+        for _,content in ipairs({payload,"vless://other@other:443#Koga-old"}) do
+            payload=content
+            local r=api.subscription_attach("main","2","","","",{link=old,url=url,name="Koga-old",binding=""},"update")
+            assert.is_false(r.success)
+            assert.matches("Use Change",r.error)
+            assert.equal(before,H.vfs_read(SUBS))
+            assert.equal(file({peer,bare,old}),H.vfs_read(CFG))
+        end
+        assert.equal(0,restart_count())
+    end)
+    it("resolves previously bound records after permutations on later runs and reads old names from a backup without writing",function()
+        local api=world(function() return new.."\n"..peer end)
+        local links={new,bare,peer}
+        H.state().uci.podkop[1].urltest_proxy_links=links
+        H.vfs_write(CFG,file(links))
+        H.vfs_write(CFG..".auto-backup",file({bare,old,peer}))
+        local before=H.vfs_read(SUBS)
+        local sec=api.subscription_state().sections[1]
+        assert.equal("Koga-old",sec.slots[1].subscription.proxy_name)
+        assert.equal(before,H.vfs_read(SUBS))
+        assert.equal(0,api.update_all().failed)
+        local binding=api.subscription_state().sections[1].slots[1].subscription.binding_id
+        assert.is_string(binding)
+        links={bare,peer,new}
+        H.state().uci.podkop[1].urltest_proxy_links=links
+        H.vfs_write(CFG,file(links))
+        sec=api.subscription_state().sections[1]
+        assert.equal(binding,sec.slots[3].subscription.binding_id)
+        assert.equal("Peer",sec.slots[2].subscription.proxy_name)
+        assert.is_nil(sec.slots[1].subscription)
+        assert.equal(2,api.update_all().unchanged)
+        assert.equals("podkop-engine",inventory(links)[3].saved_preset)
+    end)
+    it("keeps a binding on confirmed Change; replacement, Detach and new Attach do not inherit it",function()
+        local api=world(function() error("unexpected download") end)
+        local expected={link=old,url=url,name="Koga-old",binding=""}
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-new",new,expected).success)
+        local s=require("pt-subs-lib")
+        local function owner(link)
+            H.state().uci.podkop[1].urltest_proxy_links={peer,bare,link}
+            local sub=api.subscription_state().sections[1].slots[3].subscription
+            return {link=link,url=sub and sub.subscription_url or "",name=sub and sub.proxy_name or "",binding=sub and sub.binding_id or ""}
+        end
+        local first=owner(new)
+        assert.equals("podkop-engine",inventory({peer,bare,new})[3].saved_preset)
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-old",old,first).success)
+        assert.equal(first.binding,owner(old).binding)
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-new",new,owner(old)).success)
+        assert.equal(first.binding,owner(new).binding)
+        assert.is_true(api.subscription_detach("main","2",first).success)
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-new",new,owner(new)).success)
+        local second=owner(new)
+        assert.not_equal(first.binding,second.binding)
+        local other="vless://other@other:443#Koga-old"
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-old",other,second).success)
+        assert.not_equal(second.binding,owner(other).binding)
+        for _,r in ipairs(inventory({peer,bare,other})) do
+            if r.tag=="main-3-out" then assert.is_nil(r.saved_preset) end
+        end
+        assert.is_table(s.read_subs(SUBS))
+    end)
+    it("keeps the original assigned owner across failed replacement, even when the new label is identical",function()
+        local api=world(function() error("unexpected download") end)
+        local other="vless://other@other:443#Koga-old"
+        H.state().failures[CFG..".tmp.*"]={write=true}
+        local r=api.subscription_attach("main","2",url,"Koga-old",other)
+        assert.is_false(r.success)
+        assert.is_true(r.applied) -- binding migration persisted, config did not
+        assert.equal(file({peer,bare,old}),H.vfs_read(CFG))
+        assert.equal("podkop-engine",inventory({peer,bare,old})[3].saved_preset)
+        assert.equal(0,restart_count())
+        H.state().failures[CFG..".tmp.*"]=nil
+        assert.is_true(api.subscription_attach("main","2",url,"Koga-old",other).success)
+        local found=false
+        for _,r in ipairs(inventory({peer,bare,other})) do
+            if r.tag=="main-3-out" then found=true; assert.is_nil(r.saved_preset) end
+        end
+        assert.is_true(found)
     end)
 end)
 

@@ -28,8 +28,10 @@ const updateOnly = process.argv.includes('--update-only');
 const copyOnly = process.argv.includes('--copy-only');
 const reliabilityOnly = process.argv.includes('--reliability-only');
 const themeOnly = process.argv.includes('--theme-only');
-const focused = diagnosticsOnly || updateOnly || copyOnly || reliabilityOnly || themeOnly;
-if ([diagnosticsOnly, updateOnly, copyOnly, reliabilityOnly, themeOnly].filter(Boolean).length > 1) throw new Error('Choose one focused mode');
+const subscriptionsOnly = process.argv.includes('--subscriptions-only');
+const modes = [diagnosticsOnly, updateOnly, copyOnly, reliabilityOnly, themeOnly, subscriptionsOnly];
+const focused = modes.some(Boolean);
+if (modes.filter(Boolean).length > 1) throw new Error('Choose one focused mode');
 if (!browser) throw new Error('Supply --browser <installed executable>');
 const outputDir = option('--output-dir');
 const runDate = new Date(Date.now() + 3 * 3600000);
@@ -1136,7 +1138,6 @@ async function main() {
                     }
                     await evaluate('document.querySelector("#ps-sub-proxy-list .ps-sub-proxy-item").click()');
                 } else if (action.direct) {
-                    queueFixtureReply('/copyapi/subscription_fetch', { success: true, proxies: [proxy] });
                     await evaluate('document.querySelector(".ps-sub-btn-update").click()');
                 } else await evaluate('document.getElementById("ps-subs-update-all").click()');
                 await waitFixture(() => plan.request, action.name + ' held mutation');
@@ -1144,7 +1145,13 @@ async function main() {
                 if (action.name !== 'Update All') {
                     assert.equal(plan.request.fields.section, 'main');
                     assert.equal(plan.request.fields.index, '0');
-                    assert.equal(plan.request.fields.link, proxy.link);
+                    assert.equal(plan.request.fields.previous_link, proxy.link);
+                    if (action.direct) {
+                        assert.equal(plan.request.fields.action, 'update');
+                        assert.equal(plan.request.fields.previous_name, proxy.name);
+                        assert.equal(plan.request.fields.previous_url, 'https://subscription.fixture.test/list');
+                    }
+                    else assert.equal(plan.request.fields.link, proxy.link);
                 }
                 return { plan, before };
             };
@@ -1227,7 +1234,7 @@ async function main() {
                 if (response.unknown) await wait('document.getElementById("ps-global-status").textContent.includes("unknown")', true);
                 else await wait('document.getElementById("ps-subs-update-all").disabled', false, 7000);
                 await waitFixture(() => !(fixtureReplyQueues.get('/copyapi/subscription_state') || []).length, action.name + ' current-state readback');
-                const expected = [...(action.direct || action.modal && sent.plan.request !== undefined && frontendPosts[sent.before] === '/copyapi/subscription_fetch' ? ['/copyapi/subscription_fetch'] : []), action.endpoint];
+                const expected = [...(action.modal && frontendPosts[sent.before] === '/copyapi/subscription_fetch' ? ['/copyapi/subscription_fetch'] : []), action.endpoint];
                 assert.deepEqual(frontendPosts.slice(sent.before), expected, action.name + ': one admitted mutation and no automatic replay');
             };
             try {
@@ -1796,6 +1803,11 @@ async function main() {
             console.log(`PASS ${name}: ${result.colors.length} computed text contrasts, distinct surfaces, modal`);
         }
         // Execute the real Argon Config form code, not a hand-written imitation.
+        if (subscriptionsOnly) {
+            const mutations = await exerciseSubscriptionMutations();
+            console.log('PASS native subscription mutations: ' + mutations.length + ' cases');
+            return;
+        }
         if (!focused) {
         await cdp.call('Page.navigate', { url: base + '/appearance-form' }, sessionId);
         await wait('document.readyState', 'complete');

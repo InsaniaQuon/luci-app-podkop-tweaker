@@ -417,6 +417,15 @@ local function make_uci(st)
         return s[opt]
     end
 
+    function U:get_all(conf, name)
+        if fails("get_all", conf) then return nil, "Injected UCI get_all failure" end
+        if name then return find_section(conf, name) end
+        if not db[conf] then return nil end
+        local sections = {}
+        for _, sec in ipairs(db[conf]) do sections[sec[".name"]] = sec end
+        return sections
+    end
+
     function U:set(conf, name, a, b)
         if fails("set", conf) then return false, "Injected UCI set failure" end
         local s = find_section(conf, name)

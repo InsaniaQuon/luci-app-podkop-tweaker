@@ -279,7 +279,7 @@ async function subscriptionMutationDetails() {
             const button = s.get('ps-subs-content').querySelector('.ps-sub-btn-update');
             assert.ok(button, 'Attach Copy fixture uses the actual rendered per-slot action');
             s.get('ps-subs-content').dispatch('click', { target: button });
-            s.last('/fetch').reply({ success: true, proxies: [{ name: 'Selected', link: 'vless://fixture@proxy.test:443' }] });
+            assert.equal(new URLSearchParams(s.last('/attach').body).get('action'), 'update');
         }
         const body = { success: true, applied: false, service: 'not_required', outcome: 'ok',
             operation_id: '0123456789abcdef0123456789abcdef', journal: { recorded: true, finalized: true },
@@ -300,7 +300,7 @@ async function subscriptionMutationDetails() {
             assert.equal(disclosure.open, open, 'problem Copy never toggles the diagnostic cut');
         }
         assert.equal(s.requests.filter(request => request.url === (action === 'all' ? '/all' : '/attach')).length, 1);
-        assert.equal(s.requests.filter(request => request.method === 'POST').length, action === 'all' ? 1 : 2, 'Copy never replays a mutation');
+        assert.equal(s.requests.filter(request => request.method === 'POST').length, 1, 'Copy never replays a mutation');
     }
 }
 

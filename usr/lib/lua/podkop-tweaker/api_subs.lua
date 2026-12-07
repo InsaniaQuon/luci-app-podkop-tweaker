@@ -9,10 +9,21 @@ local NET = require("podkop-tweaker.net")
 
 local M = {}
 
-local function with_subscriptions(fn)
+local function with_subscriptions(fn, lock_podkop)
     local response, progress = nil, {}
     local result, err, uncertain = SRV.with_lock("subscriptions", function()
-        response = fn(progress)
+        if lock_podkop then
+            local locked,why,unknown = SRV.with_lock("podkop",function()
+                response = fn(progress)
+                return response
+            end)
+            if not locked then
+                response = response or {}
+                response.error = response.error or "Podkop lock failed"
+                response.details = (response.details and response.details.."\n" or "")..tostring(why)
+                response.success,response.unknown,response.applied = false,unknown or response.unknown,progress.applied or response.applied
+            end
+        else response = fn(progress) end
         return response
     end)
     if result then return result end
@@ -50,15 +61,25 @@ function M.subscription_state()
         }
         local sec_subs, slots_err = S.subscription_slots(subs, sec.name)
         if not sec_subs then return { error = slots_err } end
+        local owners,positions = S.resolve_slots(sec_subs,sec.proxy_links,S.legacy_history(sec.name,sec.proxy_config_type))
+        sec_data.unresolved = {}
+        for i,entry in pairs(sec_subs) do
+            if type(i) == "number" and type(entry) == "table" and entry.subscription_url and not positions[i] then
+                sec_data.unresolved[#sec_data.unresolved+1] = {index=i-1,name=entry.proxy_name or "",url=entry.subscription_url,
+                    binding=entry.binding_id or ""}
+            end
+        end
         local max_n, count_err = S.slot_count(sec.proxy_links)
         if not max_n then return { error = count_err } end
         for i = 1, max_n do
             local link = sec.proxy_links[i]
             if link ~= nil then
+                local entry = sec_subs[owners[i]]
                 table.insert(sec_data.slots, {
                     index = i - 1,
                     proxy = S.parse_proxy_link(link),
-                    subscription = sec_subs[i] or nil
+                    subscription = entry and {subscription_url=entry.subscription_url, proxy_name=entry.proxy_name,
+                        last_updated=entry.last_updated, binding_id=entry.binding_id} or nil
                 })
             end
         end
@@ -90,13 +111,24 @@ function M.subscription_fetch(sub_url)
     return { success = true, proxies = proxies, http_warning = http_warning }
 end
 
-function M.subscription_attach(section_name, slot_index, subscription_url, proxy_name, new_link)
+function M.subscription_attach(section_name, slot_index, subscription_url, proxy_name, new_link, expected, action)
+    if action == "update" then
+        if not expected or type(expected.link) ~= "string" then return {error="Refresh subscriptions before updating"} end
+        expected.section = section_name
+        local result = S.update_all_subscriptions(SRV.SUBS_FILE,SRV.UPDATE_LOG_FILE,SRV.UPDATE_LOG_MAX,"manual",expected)
+        result = S.finish_subscription_update(result)
+        if result.success and result.updated + result.unchanged ~= 1 then
+            local detail = result.details[1] or {}
+            result.success,result.error = false,detail.error or detail.reason or "Subscription was not updated"
+        end
+        return update_response(result,true)
+    end
     local result = S.attach_subscription(SRV.SUBS_FILE, SRV.UPDATE_LOG_FILE, SRV.UPDATE_LOG_MAX,
-        section_name, slot_index, subscription_url, proxy_name, new_link)
+        section_name, slot_index, subscription_url, proxy_name, new_link, expected)
     return update_response(S.finish_subscription_update(result), true)
 end
 
-function M.subscription_detach(section_name, slot_index)
+function M.subscription_detach(section_name, slot_index, expected, unresolved)
     slot_index = tonumber(slot_index or "-1")
 
     if not slot_index or slot_index < 0 or slot_index > 999 or slot_index ~= math.floor(slot_index) or section_name == "" then
@@ -111,14 +143,38 @@ function M.subscription_detach(section_name, slot_index)
         if not subs then return { error = read_err } end
         local slots, slots_err = S.subscription_slots(subs, section_name)
         if not slots then return { error = slots_err } end
-        if slots[slot_index + 1] then
-            slots[slot_index + 1] = nil
+        local section = S.current_section(section_name)
+        if not section then return {error="Proxy section changed; refresh"} end
+        local store
+        if unresolved then
+            local _,positions=S.resolve_slots(slots,section.proxy_links,S.legacy_history(section_name,section.proxy_config_type))
+            store=slot_index+1
+            local entry=slots[store]
+            if not expected or positions[store] or type(entry)~="table" or entry.subscription_url~=expected.url or
+                (entry.proxy_name or "")~=expected.name or (entry.binding_id or "")~=expected.binding then
+                return {error="Subscription changed; refresh before detaching"}
+            end
+        else
+            local context,why = S.slot_context(slots,section,slot_index,expected)
+            if not context then return {error=why} end
+            store = context.store
+            if store then
+                local live,read_err = S.current_proxy_link(section_name,section.proxy_config_type,context.pos-1)
+                if live ~= context.link then return {error=read_err or "Proxy owner changed; refresh"} end
+                local previous_id = slots[store].binding_id
+                local ok,err,partial,unknown = S.protect_legacy(subs,SRV.SUBS_FILE,section,context.pos,slots[store])
+                progress.applied = partial or (ok and not previous_id and slots[store].binding_id ~= nil) or nil
+                if not ok then return {error=err,applied=partial,unknown=unknown} end
+            end
+        end
+        if store then
+            slots[store] = nil
             local saved, save_err, applied, unknown = S.write_subs(subs, SRV.SUBS_FILE)
-            progress.applied = saved or applied or nil
-            if not saved then return { error = "Failed to save data", details = save_err, applied = applied, unknown = unknown } end
+            progress.applied = saved or applied or progress.applied
+            if not saved then return { error = "Failed to save data", details = save_err, applied = progress.applied, unknown = unknown } end
         end
         return { success = true }
-    end)
+    end, true)
 end
 
 function M.settings_read()

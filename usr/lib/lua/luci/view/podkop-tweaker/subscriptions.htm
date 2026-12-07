@@ -142,6 +142,7 @@ window.PT = {
 
     var currentSection = null;
     var currentIndex = -1;
+    var modalOwner = '', fetchedUrl = '';
     var fetchedProxies = [];
     // Only presentation expires on hide; sent mutations and slot watchers keep
     // their own operation gates until completion or an explicit unknown result.
@@ -299,8 +300,9 @@ window.PT = {
         PT.setErr(el, error && error.message || 'Invalid response', error && error.details);
     }
 
-    function slotError(section, index, error) {
-        setSlotStatus(section, index, error && error.message || 'Invalid response', 'error', error && error.details);
+    function ownerFields(link, binding, url, name) {
+        return '&previous_link=' + encodeURIComponent(link || '') + '&previous_binding=' + encodeURIComponent(binding || '')
+            + '&previous_url=' + encodeURIComponent(url || '') + '&previous_name=' + encodeURIComponent(name || '');
     }
 
     function slotBusy(section, index, busy) {
@@ -430,6 +432,7 @@ window.PT = {
             var slot = sec.slots[i];
             var p = slot.proxy || {};
             var sub = slot.subscription;
+            var ownerAttr = ' data-owner="' + PT.escapeAttr(ownerFields(p.link, sub && sub.binding_id, sub && sub.subscription_url, sub && sub.proxy_name)) + '"';
 
             html += '<div class="ps-sub-slot">';
             html += '<div class="ps-sub-slot-info">';
@@ -446,17 +449,23 @@ window.PT = {
                 var shortUrl = sub.subscription_url.length > 50
                     ? sub.subscription_url.substring(0, 47) + '...' : sub.subscription_url;
                 html += '<span class="ps-sub-linked">Sub: ' + PT.escapeHtml(shortUrl) + '</span>';
-                html += '<button class="btn cbi-button ps-sub-btn-update" data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '" data-url="' + PT.escapeAttr(sub.subscription_url) + '" data-pname="' + PT.escapeAttr(sub.proxy_name || '') + '">Update</button>';
-                html += '<button class="btn cbi-button ps-sub-btn-change" data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '" data-url="' + PT.escapeAttr(sub.subscription_url) + '">Change</button>';
-                html += '<button class="btn cbi-button ps-sub-btn-detach" data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Detach</button>';
+                html += '<button class="btn cbi-button ps-sub-btn-update"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Update</button>';
+                html += '<button class="btn cbi-button ps-sub-btn-change"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '" data-url="' + PT.escapeAttr(sub.subscription_url) + '">Change</button>';
+                html += '<button class="btn cbi-button ps-sub-btn-detach"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Detach</button>';
             } else {
                 html += '<span class="ps-sub-unlinked">Subscription: not set</span>';
-                html += '<button class="btn cbi-button cbi-button-apply ps-sub-btn-attach" data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Attach subscription</button>';
+                html += '<button class="btn cbi-button cbi-button-apply ps-sub-btn-attach"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Attach subscription</button>';
             }
             html += '<span class="ps-sub-slot-status" id="ps-slot-status-' + PT.escapeAttr(sec.name) + '-' + slot.index + '"></span>';
             html += '</div>';
             html += '</div>';
         }
+        (Array.isArray(sec.unresolved) ? sec.unresolved : []).forEach(function(record) {
+            html += '<div>Unresolved subscription: ' + PT.escapeHtml(record.name || record.url)
+                + ' <button class="btn cbi-button ps-sub-btn-detach" data-section="' + PT.escapeAttr(sec.name)
+                + '" data-index="' + Number(record.index) + '" data-owner="' + PT.escapeAttr('&unresolved=1'
+                    + ownerFields('', record.binding, record.url, record.name)) + '">Detach unresolved association</button></div>';
+        });
         html += '</div>';
         return html;
     }
@@ -490,21 +499,22 @@ window.PT = {
         var section = btn.getAttribute('data-section');
         var index = parseInt(btn.getAttribute('data-index'), 10);
         var url = btn.getAttribute('data-url') || '';
-        var pname = btn.getAttribute('data-pname') || '';
+        var owner = btn.getAttribute('data-owner') || '';
 
         if (btn.classList.contains('ps-sub-btn-attach') || btn.classList.contains('ps-sub-btn-change')) {
-            openModal(section, index, url);
+            openModal(section, index, url, owner);
         } else if (btn.classList.contains('ps-sub-btn-update')) {
-            doUpdate(section, index, url, pname);
+            doUpdate(section, index, owner);
         } else if (btn.classList.contains('ps-sub-btn-detach')) {
-            doDetach(section, index);
+            doDetach(section, index, owner);
         }
     });
 
-    function openModal(section, index, prefillUrl) {
+    function openModal(section, index, prefillUrl, owner) {
         ++modalGeneration;
         currentSection = section;
         currentIndex = index;
+        modalOwner = owner;
         fetchedProxies = [];
         subFetchBtn.disabled = false;
         subFetchBtn.textContent = 'Fetch';
@@ -546,6 +556,7 @@ window.PT = {
             subFetchBtn.textContent = 'Fetch';
             if (!error && validProxies(resp)) {
                 fetchedProxies = resp.proxies;
+                fetchedUrl = url;
                 renderProxyList();
                 var warn = resp.http_warning ? ' (HTTP - not encrypted)' : '';
                 setFetchStatus(resp.proxies.length + ' proxy(ies) found' + warn, resp.http_warning ? '#e67e22' : '#4caf50');
@@ -579,7 +590,8 @@ window.PT = {
                 item.addEventListener('click', function() {
                     if (generation !== modalGeneration) return;
                     var idx = parseInt(item.getAttribute('data-idx'), 10);
-                    doAttach(currentSection, currentIndex, subUrlInput.value.trim(), fetchedProxies[idx]);
+                    if (subUrlInput.value.trim() !== fetchedUrl) { setFetchStatus('URL changed. Fetch again.', 'warning'); return; }
+                    doAttach(currentSection, currentIndex, fetchedUrl, fetchedProxies[idx]);
                 });
             })(items[j]);
         }
@@ -602,6 +614,18 @@ window.PT = {
         var unknown = mutationUncertain(data, error, xhr);
         var success = !error && data && data.success === true && !('error' in data) && !unknown;
         var applied = data && data.applied === true;
+        var outcome = data && Array.isArray(data.outcomes) && data.outcomes.length === 1 && data.outcomes[0];
+        var moved = outcome && outcome.section === section && Number.isInteger(outcome.slot)
+            && outcome.slot >= 0 && outcome.slot <= 999 && outcome.slot !== index;
+        function report(text, role, details) {
+            if (moved) {
+                delete slotNotices[section + ':' + index];
+                globalOutcome(section + ', slot ' + (outcome.slot + 1) + ': ' + text, role, details);
+            } else {
+                setSlotStatus(section, index, text, role, details);
+                if (modal) globalOutcome(text, role, details);
+            }
+        }
 
         function finish(result) {
             slotBusy(section, index, false);
@@ -614,8 +638,7 @@ window.PT = {
             var role = operationFailure(data) ? 'error' : operationPartial(data) || journal || unverified ? 'warning' : unchanged ? 'muted' : 'success';
             if (operationPartial(data)) text = 'Partial result: ' + text;
             var details = role === 'error' || role === 'warning' ? mutationDetails(data, error, result) : null;
-            setSlotStatus(section, index, text + journal, role, details);
-            if (modal) globalOutcome(text + journal, role, details);
+            report(text + journal, role, details);
             loadSectionState(section);
             loadUpdateLog();
         }
@@ -627,8 +650,7 @@ window.PT = {
                 var role = operationFailure(data) ? 'error' : operationPartial(data) || journal || serviceUnverified(data) ? 'warning' : 'info';
                 var text = (operationPartial(data) ? 'Partial result: ' : '') + 'Changes saved. Restart requested; verifying...' + journal;
                 var details = role === 'info' ? null : mutationDetails(data, error);
-                setSlotStatus(section, index, text, role, details);
-                if (modal) globalOutcome(text, role, details);
+                report(text, role, details);
                 waitForRestart(restartEvidence(data), finish);
             } else finish(null);
             return;
@@ -661,77 +683,44 @@ window.PT = {
             + '&index=' + index
             + '&subscription_url=' + encodeURIComponent(subUrl)
             + '&proxy_name=' + encodeURIComponent(proxy.name || '')
-            + '&link=' + encodeURIComponent(proxy.link || ''),
+            + '&link=' + encodeURIComponent(proxy.link || '') + modalOwner,
             function(resp, error, xhr) { finishAttachment(section, index, resp, error, xhr, generation); });
     }
 
-    function doUpdate(section, index, subUrl, proxyName) {
+    function doUpdate(section, index, owner) {
         if (!beginSlot(section, index)) return;
-        var generation = modalGeneration;
         setSlotStatus(section, index, 'Updating...', '#2196f3');
-
-        PT.postJson(PT.urls.fetch, 'url=' + encodeURIComponent(subUrl), function(resp, error) {
-            if (!error && validProxies(resp)) {
-                var found = null;
-                if (proxyName) {
-                    for (var i = 0; i < resp.proxies.length; i++) {
-                        if (resp.proxies[i].name === proxyName) { found = resp.proxies[i]; break; }
-                    }
-                }
-                if (!found && resp.proxies.length === 1) found = resp.proxies[0];
-                if (found) {
-                    if (resp.http_warning) setSlotStatus(section, index, 'HTTP subscription - not encrypted', '#e67e22');
-                    doAttachDirect(section, index, subUrl, found, true);
-                } else {
-                    slotBusy(section, index, false);
-                    if (generation !== modalGeneration) {
-                        setSlotStatus(section, index, 'Previous proxy not found. Use Change to select a new one.', 'warning');
-                        return;
-                    }
-                    openModal(section, index, subUrl);
-                    fetchedProxies = resp.proxies;
-                    renderProxyList();
-                    setFetchStatus('Previous proxy not found. Select a new one.', '#ff9800');
-                    setSlotStatus(section, index, '', '');
-                }
-            } else { slotBusy(section, index, false); slotError(section, index, error); }
-        });
+        PT.postJson(PT.urls.attach, 'action=update&section=' + encodeURIComponent(section) + '&index=' + index + owner,
+            function(resp, error, xhr) { finishAttachment(section, index, resp, error, xhr); }, 120000);
     }
 
-    function doAttachDirect(section, index, subUrl, proxy, locked) {
-        if (!locked && !beginSlot(section, index)) return;
-        setSlotStatus(section, index, 'Applying...', '#2196f3');
-
-        PT.postJson(PT.urls.attach,
-            'section=' + encodeURIComponent(section)
-            + '&index=' + index
-            + '&subscription_url=' + encodeURIComponent(subUrl)
-            + '&proxy_name=' + encodeURIComponent(proxy.name || '')
-            + '&link=' + encodeURIComponent(proxy.link || ''),
-            function(resp, error, xhr) { finishAttachment(section, index, resp, error, xhr); });
-    }
-
-    function doDetach(section, index) {
-        if (!confirm('Remove subscription association from slot ' + (index + 1) + '?\nThe proxy link will remain in the config.')) return;
+    function doDetach(section, index, owner) {
+        var unresolved = owner.indexOf('&unresolved=1') === 0;
+        if (!confirm(unresolved ? 'Remove this unresolved subscription association? Current proxy links will remain unchanged.'
+            : 'Remove subscription association from slot ' + (index + 1) + '?\nThe proxy link will remain in the config.')) return;
         if (!beginSlot(section, index)) return;
-        setSlotStatus(section, index, 'Detaching association...', 'info');
+        function notice(text, role, details) {
+            if (unresolved) globalOutcome(text, role, details);
+            else setSlotStatus(section, index, text, role, details);
+        }
+        notice('Detaching association...', 'info');
 
         PT.postJson(PT.urls.detach,
-            'section=' + encodeURIComponent(section) + '&index=' + index,
+            'section=' + encodeURIComponent(section) + '&index=' + index + owner,
             function(resp, error, xhr) {
                 var data = mutationPayload(resp, error), unknown = mutationUncertain(data, error, xhr);
                 if (!unknown) slotBusy(section, index, false);
                 if (!error && data && data.success === true && !unknown) {
                     var journal = journalNotice(data);
                     var role = operationFailure(data) ? 'error' : journal ? 'warning' : 'success';
-                    setSlotStatus(section, index, 'Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
+                    notice('Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
                     loadSectionState(section);
                 } else {
                     var message = unknown ? (data && data.applied === true ? 'Detach applied; finishing result unknown. ' : 'Detach result unknown. ') + 'Inspect sections and reload before another change.' :
                         data && data.applied === true ? 'Detach was applied, but finishing failed.' : data && data.error || error && error.message || 'Invalid response';
                     message += journalNotice(data);
                     var role = mutationProblemRole(data, unknown), details = mutationDetails(data, error);
-                    setSlotStatus(section, index, message, role, details);
+                    notice(message, role, details);
                     if (unknown || data && data.applied === true) {
                         globalOutcome(message, role, details);
                         loadSectionState(section); loadUpdateLog();

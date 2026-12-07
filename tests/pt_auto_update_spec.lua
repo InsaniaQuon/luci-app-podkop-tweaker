@@ -9,6 +9,7 @@ local LOG = "/etc/config/pt-update.log"
 local CFG = "/etc/config/podkop"
 
 local LINK_OLD = "vless://old@srv:443?security=tls#OldName"
+local LINK_NEW = "vless://old@srv:443?type=xhttp#OldName"
 local CFG_TEXT = "config section 'main'\n\toption connection_type 'proxy'\n\toption proxy_config_type 'url'\n\toption proxy_string '" .. LINK_OLD .. "'\n"
 local UCI_MAIN = { podkop = { H.sec("main", "section", {
     connection_type = "proxy", proxy_config_type = "url", proxy_string = LINK_OLD }) } }
@@ -62,13 +63,13 @@ describe("pt-auto-update", function()
         })
         H.vfs_write(CFG, CFG_TEXT)
         H.vfs_write(SUBS, SUB_ENTRY)
-        H.vfs_write("/tmp/pt-fixed", "vless://fresh@f:443#OldName\n")
+        H.vfs_write("/tmp/pt-fixed", LINK_NEW.."\n")
         package.loaded["pt-auto-update"] = nil
         local result = require("pt-auto-update")
 
         assert.is_true(result.success)
         assert.is_true(result.verification_required)
-        assert.truthy(H.vfs_read(CFG):find("vless://fresh@f:443#OldName", 1, true))
+        assert.truthy(H.vfs_read(CFG):find(LINK_NEW, 1, true))
         assert.equal(1, restart_count())
         local log = H.vfs_read(LOG)
         assert.truthy(log:find("|auto|", 1, true))
@@ -155,7 +156,7 @@ describe("pt-auto-update", function()
     it("fails on a final state-write failure and leaves a prepublication config untouched", function()
         run_auto({ uci = UCI_MAIN, failures = { [SUBS .. ".tmp.*"] = { write = true, partial = 4 } },
             popen = function(cmd)
-                if cmd:find("curl", 1, true) then return "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n" end
+                if cmd:find("curl", 1, true) then return LINK_NEW.."\nPT_CURL_EXIT:0\n" end
                 return nil
             end })
         H.vfs_write(SUBS, SUB_ENTRY)
@@ -200,7 +201,7 @@ describe("pt-auto-update", function()
             local ok, err = coroutine.resume(actor)
             assert.is_true(ok, tostring(err))
             assert.equal("dead", coroutine.status(actor))
-            return "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n"
+            return LINK_NEW.."\nPT_CURL_EXIT:0\n"
         end })
         H.vfs_write(CFG, CFG_TEXT)
         H.vfs_write(SUBS, SUB_ENTRY)
@@ -221,7 +222,7 @@ describe("pt-auto-update", function()
             H.state().failures[LOG] = { rename = true }
             return "restart denied\nPT_EXIT:1\n"
         end } }, popen = function(cmd)
-            if cmd:find("curl", 1, true) then return "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n" end
+                if cmd:find("curl", 1, true) then return LINK_NEW.."\nPT_CURL_EXIT:0\n" end
             return nil
         end })
         H.vfs_write(CFG, CFG_TEXT)
@@ -230,7 +231,7 @@ describe("pt-auto-update", function()
         assert.is_false(ok)
         assert.matches("restart denied", err)
         assert.matches("Cannot finalize subscription update log", err)
-        assert.truthy(H.vfs_read(CFG):find("vless://fresh@f:443#OldName", 1, true))
+        assert.truthy(H.vfs_read(CFG):find(LINK_NEW, 1, true))
         assert.equal(1, restart_count())
         assert.equal(1, #H.stage_paths(CFG .. ".tmp.*"))
     end)
@@ -246,7 +247,7 @@ describe("pt-auto-update", function()
         it("reports " .. capture.name .. " uncertainty without inventing a lock-release failure", function()
             run_auto({ strict = true, uci = UCI_MAIN,
                 sys = { { match = "/etc/init.d/podkop restart", out = capture.output } },
-                popen = { { match = "curl ", out = "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n" } } })
+                popen = { { match = "curl ", out = LINK_NEW.."\nPT_CURL_EXIT:0\n" } } })
             H.vfs_write(CFG, CFG_TEXT)
             H.vfs_write(SUBS, SUB_ENTRY)
             local s = require("pt-subs-lib")
@@ -323,7 +324,7 @@ describe("pt-auto-update", function()
         run_auto({ strict = true, uci = UCI_MAIN, failures = { [SUBS] = { rename = true } },
             popen = { { match = "curl ", out = function()
                 fetches = fetches + 1
-                return "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n"
+                return LINK_NEW.."\nPT_CURL_EXIT:0\n"
             end } } })
         H.vfs_write(CFG, CFG_TEXT)
         H.vfs_write(SUBS, SUB_ENTRY)
@@ -334,7 +335,7 @@ describe("pt-auto-update", function()
         assert.truthy(err:find("Subscription changes are already on disk.", 1, true))
         assert.truthy(err:find("Podkop restart remains required.", 1, true))
         assert.equal(SUB_ENTRY, H.vfs_read(SUBS))
-        assert.truthy(H.vfs_read(CFG):find("vless://fresh@f:443#OldName", 1, true))
+        assert.truthy(H.vfs_read(CFG):find(LINK_NEW, 1, true))
         assert.matches("^previous journal\n", H.vfs_read(LOG))
         assert.matches("|state=finished|service=pending|skipped=0|outcome=partial", H.vfs_read(LOG), 1, true)
         assert.equal(1, fetches)
@@ -349,7 +350,7 @@ describe("pt-auto-update", function()
                     H.state().failures["/var/lock/podkop-tweaker-podkop.lock"] = { rmdir = true }
                     return requested and "\nPT_EXIT:0\n" or "primary restart diagnostics\nPT_EXIT:7\n"
                 end }
-            }, popen = { { match = "curl ", out = "vless://fresh@f:443#OldName\nPT_CURL_EXIT:0\n" } } })
+            }, popen = { { match = "curl ", out = LINK_NEW.."\nPT_CURL_EXIT:0\n" } } })
             H.vfs_write(CFG, CFG_TEXT)
             H.vfs_write(SUBS, SUB_ENTRY)
             local ok, err = pcall(require, "pt-auto-update")
@@ -358,7 +359,7 @@ describe("pt-auto-update", function()
             assert.truthy(err:find("Subscription changes are already on disk.", 1, true))
             if requested then assert.matches("Podkop restart requested", err)
             else assert.matches("primary restart diagnostics", err) end
-            assert.truthy(H.vfs_read(CFG):find("vless://fresh@f:443#OldName", 1, true))
+            assert.truthy(H.vfs_read(CFG):find(LINK_NEW, 1, true))
             assert.equal(1, restart_count())
             assert.equal(1, #H.stage_paths(CFG .. ".tmp.*"))
         end)

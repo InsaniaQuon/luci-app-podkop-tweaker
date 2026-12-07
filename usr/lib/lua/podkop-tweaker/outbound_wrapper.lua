@@ -3,6 +3,7 @@ local S = require("podkop-tweaker.services")
 local H = require("podkop-tweaker.outbound_hook")
 local L = require("podkop-tweaker.lib")
 local J = require("luci.jsonc")
+local Subs = require("pt-subs-lib")
 local M = {}
 local option = "outbound_wrapper_v1"
 -- In engine 1.14.6-r30 the first mask sees the write first. Keep one catalog
@@ -53,6 +54,7 @@ local function settings(uci)
     assert(type(cfg[option])=="string" and #cfg[option]<=65536,"Invalid wrapper settings")
     local p=assert(J.parse(cfg[option]),"Invalid wrapper settings JSON")
     assert(type(p)=="table" and type(p.rules)=="table","Invalid wrapper rules")
+    assert(p.binding_aliases==nil or type(p.binding_aliases)=="table","Invalid wrapper binding aliases")
     -- Expand 4.15's shared preset on the decoded copy. A read never commits.
     local legacy=p.mask_preset
     if legacy==nil then legacy=default_preset end
@@ -66,8 +68,27 @@ local function settings(uci)
         #p.delay<=12 and (p.delay:match("^%d+ms$") or p.delay:match("^%d+s$")),"Invalid Fragment profile")
     return p
 end
-local function inventory(cfg, sections, p)
+local function inventory(cfg, sections, p, subs)
     assert(type(cfg)=="table" and type(cfg.outbounds)=="table","Invalid generated outbounds")
+    subs=subs or {}
+    local aliases=subs[".wrapper_aliases"] or {}
+    local former_names={}
+    for key,binding in pairs(aliases) do
+        local section,name=key:match("^([^:]+):(.+)$")
+        local id=section.."!:"..binding
+        former_names[id]=name
+        -- Until Apply persists this translation the original name rule still
+        -- names the old binding. After Apply the same name is free for an
+        -- unrelated unbound node; a new binding gets a new translation.
+        p.binding_aliases=p.binding_aliases or {}
+        if p.binding_aliases[key]~=binding then
+            if p.rules[key] then
+                assert(not p.rules[id],"Conflicting legacy and bound wrapper assignments")
+                p.rules[id],p.rules[key]=p.rules[key],nil
+            end
+            p.binding_aliases[key]=binding
+        end
+    end
     local bytag,rows,counts={},{},{}
     for _,o in ipairs(cfg.outbounds) do
         if type(o.tag)=="string" then
@@ -75,15 +96,16 @@ local function inventory(cfg, sections, p)
             bytag[o.tag]=o
         end
     end
-    local function add(sec,tag,link,single)
+    local function add(sec,tag,link,single,binding,ambiguous)
         local o=bytag[tag]
         if not o then return end
         local name=type(link)=="string" and link:match("#(.+)$")
         name=name and decode(name)
         local named=text(name)
         local id=sec..":"..(named and name or (single and "@section" or tag))
+        if binding then id=sec.."!:"..binding end
         local tls=o.tls or {}
-        local eligible=(named or single) and tls.enabled==true and not o.detour
+        local eligible=not ambiguous and (named or single or binding) and tls.enabled==true and not o.detour
         if link and eligible then
             local protocol,auth,host,port=link:match("^([%w]+)://([^@]+)@([^:/?#]+):(%d+)")
             if not host then protocol,auth,host,port=link:match("^([%w]+)://([^@]+)@%[([^%]]+)%]:(%d+)") end
@@ -103,16 +125,24 @@ local function inventory(cfg, sections, p)
     end
     for sec,v in pairs(sections) do
         if v[".type"]=="section" and v.connection_type=="proxy" then
+            local slots=assert(Subs.subscription_slots(subs,sec))
             local function list(key,suffix)
                 local links=v[key] or {}
                 if type(links)=="string" then links={links} end
                 assert(type(links)=="table","Invalid Podkop link list")
-                for i,link in ipairs(links) do add(sec,sec..suffix..i.."-out",link,false) end
+                local owners=suffix~="-fallback-" and Subs.resolve_slots(slots,links) or {}
+                for i,link in ipairs(links) do
+                    local owner=owners[i] and slots[owners[i]]
+                    add(sec,sec..suffix..i.."-out",link,false,owner and owner.binding_id,owners[i]==false)
+                end
             end
             if v.proxy_config_type=="urltest" then
                 list("urltest_proxy_links","-"); list("urltest_fallback_links","-fallback-")
             elseif v.proxy_config_type=="selector" then list("selector_proxy_links","-")
-            elseif v.proxy_config_type=="url" then add(sec,sec.."-out",v.proxy_string,true)
+            elseif v.proxy_config_type=="url" then
+                local owners=Subs.resolve_slots(slots,{v.proxy_string})
+                local owner=owners[1] and slots[owners[1]]
+                add(sec,sec.."-out",v.proxy_string,true,owner and owner.binding_id,owners[1]==false)
             elseif v.proxy_config_type=="outbound" then add(sec,sec.."-out",nil,true) end
         end
     end
@@ -120,8 +150,8 @@ local function inventory(cfg, sections, p)
         if counts[r.id]~=1 then r.eligible=false end
     end
     for id,rule in pairs(p.rules) do
-        if not counts[id] then rows[#rows+1]={id=id,section=id:match("^([^:]+)") or "Missing",
-            name=id:match(":(.*)$") or id,tag="",eligible=false,missing=true,
+        if not counts[id] then rows[#rows+1]={id=id,section=id:match("^([^:!]+)") or "Missing",
+            name=former_names[id] or id:match(":(.*)$") or id,tag="",eligible=false,missing=true,
             wanted=mask_presets[rule] and "mask" or rule,saved_preset=mask_presets[rule] and rule or nil} end
     end
     table.sort(rows,function(a,b) return a.section<b.section or (a.section==b.section and a.tag<b.tag) end)
@@ -142,10 +172,11 @@ local function snapshot(path)
     -- Filter only the freshly decoded working copy. Status and generation never
     -- commit it. Apply re-reads under its locks and commits both modes together.
     for id in pairs(p.rules) do
-        local owner=assert(id:match("^([^:]+):.+$"),"Invalid saved outbound identity")
+        local owner=assert(id:match("^([^:!]+)!?:.+$"),"Invalid saved outbound identity")
         if not sections[owner] then p.rules[id]=nil end
     end
-    return inventory(assert(J.parse(bytes),"Invalid sing-box JSON"),sections,p),p
+    local subs=assert(Subs.read_subs(S.SUBS_FILE))
+    return inventory(assert(J.parse(bytes),"Invalid sing-box JSON"),sections,p,subs),p
 end
 local function summary(rows,p,mode,ready)
     local applied,selected,temporary,bad=0,0,0,0

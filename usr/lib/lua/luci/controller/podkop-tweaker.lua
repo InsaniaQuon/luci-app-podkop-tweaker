@@ -1,9 +1,9 @@
 -- Author: InsaniaQuon
--- Podkop Tweaker | v4.15.0 | 29.11.2026 | Per-outbound FinalMask presets
+-- Podkop Tweaker | v4.15.1 | 07.12.2026 | Stable subscription ownership
 
-local APP_VERSION = "4.15.0"
+local APP_VERSION = "4.15.1"
 -- Bump when UI assets change within the same unpublished release train.
-local ASSET_REVISION = "3"
+local ASSET_REVISION = "1"
 
 local H = require("podkop-tweaker.http")
 local PDK = require("podkop-tweaker.api_podkop")
@@ -476,6 +476,10 @@ function api_subscription_fetch()
     local http = require("luci.http")
     json_api(true, SUB.subscription_fetch, http.formvalue("url") or "")
 end
+local function subscription_owner(http)
+    return {link=http.formvalue("previous_link") or "", binding=http.formvalue("previous_binding") or "",
+        url=http.formvalue("previous_url") or "", name=http.formvalue("previous_name") or ""}
+end
 function api_subscription_attach()
     local http = require("luci.http")
     json_api(true, SUB.subscription_attach,
@@ -483,13 +487,13 @@ function api_subscription_attach()
         http.formvalue("index"),
         http.formvalue("subscription_url") or "",
         http.formvalue("proxy_name") or "",
-        http.formvalue("link") or "")
+        http.formvalue("link") or "", subscription_owner(http), http.formvalue("action"))
 end
 function api_subscription_detach()
     local http = require("luci.http")
     json_api(true, SUB.subscription_detach,
         http.formvalue("section") or "",
-        http.formvalue("index"))
+        http.formvalue("index"), subscription_owner(http), http.formvalue("unresolved")=="1")
 end
 function api_settings_read() json_api(false, SUB.settings_read) end
 function api_auto_update_status() json_api(false, SUB.auto_update_status) end

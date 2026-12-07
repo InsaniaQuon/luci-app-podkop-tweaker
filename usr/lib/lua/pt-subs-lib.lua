@@ -157,6 +157,7 @@ end
 local function validate_slots(slots)
     local max_n, err = M.slot_count(slots)
     if not max_n then return false, err end
+    local ids = {}
     for i = 1, max_n do
         local entry = slots[i]
         if entry ~= nil and entry ~= false then
@@ -170,6 +171,12 @@ local function validate_slots(slots)
             end
             if entry.last_updated ~= nil and type(entry.last_updated) ~= "string" then
                 return false, "Invalid subscription timestamp"
+            end
+            if entry.binding_id ~= nil or entry.binding_key ~= nil then
+                local id = entry.binding_id
+                if type(id) ~= "string" or not id:match("^[0-9a-f]+%-%d+$") or #id > 40 or ids[id]
+                    or not M.validate_proxy_link(entry.binding_key) then return false, "Invalid or duplicate subscription binding" end
+                ids[id] = true
             end
         end
     end
@@ -185,8 +192,113 @@ function M.subscription_slots(subs, section_name)
     return slots
 end
 
+-- A VLESS transport/profile change keeps these three endpoint facts. For
+-- other schemes only identical connection bytes (apart from #label) prove
+-- continuity. Never use a subscription URL, list position or tag as proof.
+local function node_key(link)
+    if type(link) ~= "string" then return nil end
+    local base = link:match("^[^#]+")
+    if not base then return nil end
+    local authority = base:match("^vless://([^/?]+)")
+    if authority then
+        local auth,host,port = authority:match("^([^@]+)@(%[[^%]]+%]):(%d+)$")
+        if not auth then auth,host,port = authority:match("^([^@]+)@([^:@]+):(%d+)$") end
+        if auth then
+            return "vless://"..auth.."@"..host:lower()..":"..port
+        end
+    end
+    return base
+end
+
+local function index_unique(index, key, value)
+    if key then
+        if index[key] == nil then index[key] = value else index[key] = false end
+    end
+end
+
+-- Stored array indices remain storage addresses for old exports. All callers
+-- resolve them against the current links before displaying or changing a node.
+function M.resolve_slots(slots, links, history)
+    local names, keys, owners, positions = {}, {}, {}, {}
+    for i, link in pairs(links) do
+        local proxy = M.parse_proxy_link(link)
+        if proxy then
+            index_unique(names, proxy.name, i)
+            index_unique(keys, node_key(link), i)
+        end
+    end
+    for i, entry in pairs(slots) do
+        if type(i) == "number" and type(entry) == "table" and (entry.subscription_url or entry.binding_id) then
+            local pos
+            if entry.binding_id then pos = keys[entry.binding_key]
+            else
+                pos = names[entry.proxy_name]
+                if history then
+                    local historical = history(entry.proxy_name)
+                    if historical == false or (historical and pos and node_key(links[pos]) ~= historical) then pos = nil
+                    elseif pos == nil and historical then pos = keys[historical] end
+                end
+            end
+            if pos and keys[node_key(links[pos])] then index_unique(owners, pos, i) end
+        end
+    end
+    for pos, i in pairs(owners) do if i then positions[i] = pos end end
+    return owners, positions
+end
+
+local function claimed_by_another(slots, store, link)
+    local key,name = node_key(link),M.parse_proxy_link(link).name
+    for i,entry in pairs(slots) do
+        if type(i) == "number" and i ~= store and type(entry) == "table" and
+            (entry.binding_key == key or not entry.binding_id and entry.proxy_name == name) then return true end
+    end
+    return false
+end
+
+-- A legacy record may still carry the name *before* a previous subscription
+-- refresh. Recover only from a named link in a retained same-section backup.
+function M.legacy_history(section, proxy_type)
+    local history, unavailable
+    return function(name)
+        if not history then
+            history = {}
+            local field = ({url="proxy_string",urltest="urltest_proxy_links",selector="selector_proxy_links"})[proxy_type]
+            for _, path in ipairs({"/etc/config/podkop.sub-backup","/etc/config/podkop.auto-backup"}) do
+                local bytes, _, errno = SRV.read_file(path, M.SUB_MAX_SIZE)
+                local statements = bytes and LIB.uci_statements(bytes, true)
+                if (not bytes and errno ~= 2) or (bytes and not statements) then unavailable = true end
+                local active, seen = false, {}
+                for _, stmt in ipairs(statements or {}) do
+                    local t = stmt.tokens
+                    if t[1] == "config" then active = t[2] == "section" and t[3] == section
+                    elseif active and t[2] == field and t[1] == (proxy_type == "url" and "option" or "list") then
+                        local p = M.parse_proxy_link(t[3])
+                        if p then index_unique(seen, p.name, node_key(p.link)) end
+                    end
+                end
+                for label,key in pairs(seen) do
+                    if history[label] == nil then history[label] = key
+                    elseif history[label] ~= key then history[label] = false end
+                end
+            end
+        end
+        if unavailable then return false end
+        return history[name]
+    end
+end
+
 local function validate_subs(subs)
     if type(subs) ~= "table" then return false, "Subscriptions state must be a JSON object" end
+    local aliases = subs[".wrapper_aliases"]
+    if aliases ~= nil then
+        if type(aliases) ~= "table" then return false, "Invalid legacy wrapper bindings" end
+        for key,id in pairs(aliases) do
+            if type(key) ~= "string" or not key:match("^[%w_%-]+:.+$") or #key > 512 or
+                type(id) ~= "string" or #id > 40 or not id:match("^[0-9a-f]+%-%d+$") then
+                return false, "Invalid legacy wrapper binding"
+            end
+        end
+    end
     if subs.version ~= nil and (type(subs.version) ~= "number" or subs.version < 1 or
         subs.version ~= math.floor(subs.version)) then return false, "Invalid subscriptions version" end
     if subs.settings ~= nil then
@@ -259,7 +371,7 @@ end
 function M.stage_subs(subs, subs_file)
     local str, err = subs_bytes(subs)
     if not str then return nil, err end
-    return SRV.stage_file(subs_file, str, { suffix = ".tmp" })
+    return SRV.stage_file(subs_file, str, { suffix = ".tmp", mode = "600" })
 end
 
 -- The lock's third return is release uncertainty, not proof of publication.
@@ -280,7 +392,7 @@ function M.write_subs(subs, subs_file)
     return locked_publication("subscriptions", function()
         local str, encode_err = subs_bytes(subs)
         if not str then return false, encode_err end
-        local written, write_err = SRV.write_file_atomic(subs_file, str, { suffix = ".tmp" })
+        local written, write_err = SRV.write_file_atomic(subs_file, str, { suffix = ".tmp", mode = "600" })
         return written, write_err, written
     end)
 end
@@ -422,7 +534,7 @@ function M.backup_stubby_config()
     return M.backup_file("/etc/config/stubby", "/etc/config/stubby.auto-backup")
 end
 
-function M.do_update_subscription(section_name, slot_index, sub_url, proxy_name)
+local function fetch_successor(section_name, sub_url, current_link)
     if not LIB.sanitize_section_name(section_name) then
         return nil, "invalid section name"
     end
@@ -460,16 +572,14 @@ function M.do_update_subscription(section_name, slot_index, sub_url, proxy_name)
         return nil, last_err .. " (" .. max_retries .. " retries)"
     end
 
-    local proxies = raw_proxies
-
-    local found = nil
-    if proxy_name and proxy_name ~= "" then
-        for _, p in ipairs(proxies) do
-            if p.name == proxy_name then found = p; break end
+    local key, found = node_key(current_link), nil
+    for _, p in ipairs(raw_proxies) do
+        if node_key(p.link) == key then
+            if found then return nil, "Multiple matching proxies. Use Change to select a node." end
+            found = p
         end
     end
-    if not found and #proxies == 1 then found = proxies[1] end
-    if not found then return nil, "proxy not found" end
+    if not found then return nil, "No confirmed successor. Use Change to select a node." end
 
     return found, nil, success_attempt
 end
@@ -785,7 +895,62 @@ function M.write_sub_backup()
     return M.backup_file("/etc/config/podkop", "/etc/config/podkop.sub-backup")
 end
 
-function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
+-- Assign a legacy name rule to its proven owner before a link can be
+-- replaced. Apply subsequently serializes the translated key. Keeping the
+-- alias reserved also prevents a later unrelated node reusing the old name.
+-- Caller holds subscriptions -> podkop; wrapper Apply holds podkop -> tweaker.
+local function protect_legacy(subs, path, sec, pos, entry, id)
+    if entry.binding_id then return true end
+    local u = require("luci.model.uci").cursor()
+    local settings, err = u:get_all("podkop-tweaker","settings")
+    if err then return nil, tostring(err) end
+    local raw = settings and settings.outbound_wrapper_v1
+    if raw == nil then return true end
+    local policy = M.json_parse(raw)
+    if type(policy) ~= "table" or type(policy.rules) ~= "table" then return nil, "Invalid wrapper selection" end
+    local function label(link)
+        local name = type(link) == "string" and link:match("#(.+)$")
+        return name and (name:gsub("%%(%x%x)",function(h) return string.char(tonumber(h,16)) end))
+    end
+    local link = sec.proxy_links[pos]
+    local name = label(link) or (sec.proxy_config_type == "url" and "@section")
+    if not name then return true end
+    local function unclaimed(label_name)
+        local k = sec.name..":"..label_name
+        local alias = (subs[".wrapper_aliases"] or {})[k]
+        if policy.rules[k] and (not alias or (policy.binding_aliases or {})[k] == alias) then return k end
+    end
+    local key = unclaimed(name)
+    local prior = entry.proxy_name
+    local older_key = prior and prior ~= name and unclaimed(prior)
+    if older_key and M.legacy_history(sec.name,sec.proxy_config_type)(prior) == node_key(link) then
+        if key then return nil,"Both old and new names have assignments; review the wrapper rules" end
+        key,name = older_key,prior
+    end
+    if not key then return true end
+    local matches = 0
+    for _,v in pairs(sec.proxy_links) do if (label(v) or "@section") == name then matches = matches+1 end end
+    if sec.proxy_config_type == "urltest" then
+        local fallback = u:get("podkop",sec.name,"urltest_fallback_links") or {}
+        if type(fallback) == "string" then fallback = {fallback} end
+        for _,v in ipairs(fallback) do if label(v) == name then matches = matches+1 end end
+    end
+    local expected_count = key == older_key and 0 or 1
+    if matches ~= expected_count then return nil, "Ambiguous legacy wrapper rule; resolve the duplicate names first" end
+    if not id then
+        local random, why = M.new_operation_id()
+        if not random then return nil,why end
+        id = random.."-0"
+    end
+    subs[".wrapper_aliases"] = subs[".wrapper_aliases"] or {}
+    subs[".wrapper_aliases"][key] = id
+    entry.binding_id,entry.binding_key = id,node_key(link)
+    return M.write_subs(subs,path)
+end
+
+M.protect_legacy = protect_legacy
+
+function M.update_all_subscriptions(subs_file, log_file, log_max, mode, target)
     local result = { success = true, updated = 0, unchanged = 0, failed = 0,
         skipped = 0, need_restart = false, details = {}, service = "not_required", outcome = "failed",
         journal = { recorded = false, finalized = false }, restarted = false }
@@ -800,16 +965,21 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
         for _, sec in ipairs(M.get_proxy_sections()) do
             local slots, slots_err = M.subscription_slots(subs, sec.name)
             if not slots then return nil, slots_err end
-            local max_n, count_err = M.slot_count(sec.proxy_links)
-            if not max_n then return nil, count_err end
-            for i = 1, max_n do
-                local entry, link = slots[i], sec.proxy_links[i]
-                if type(entry) == "table" and entry.subscription_url and entry.subscription_url ~= "" and link ~= nil then
+            local _,positions = M.resolve_slots(slots,sec.proxy_links,M.legacy_history(sec.name,sec.proxy_config_type))
+            for i = 1, assert(M.slot_count(slots)) do
+                local entry,pos = slots[i],positions[i]
+                local link = sec.proxy_links[pos]
+                if type(entry) == "table" and entry.subscription_url and entry.subscription_url ~= "" and
+                    (not target or (target.section == sec.name and target.link == link and
+                    target.url == entry.subscription_url and target.binding == (entry.binding_id or "") and
+                    target.name == (entry.proxy_name or ""))) then
                     pending[#pending + 1] = { section = sec.name, proxy_type = sec.proxy_config_type,
-                        slot = i - 1, link = link, url = entry.subscription_url, name = entry.proxy_name }
+                        slot = (pos or i) - 1, store = i, binding = entry.binding_id,
+                        link = link, url = entry.subscription_url, name = entry.proxy_name }
                 end
             end
         end
+        if target and #pending ~= 1 then return nil,"Subscription changed; refresh before updating" end
         return pending
     end
     local read_err
@@ -837,19 +1007,30 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
             if not subs then return { fatal = true, error = read_err } end
             local slots, slots_err = M.subscription_slots(subs, job.section)
             if not slots then return { fatal = true, error = slots_err } end
-            local entry = slots[job.slot + 1]
-            if type(entry) ~= "table" or entry.subscription_url ~= job.url or entry.proxy_name ~= job.name then
+            local store = job.store
+            if job.binding then
+                for i, candidate in pairs(slots) do
+                    if type(i) == "number" and type(candidate) == "table" and candidate.binding_id == job.binding then
+                        store = i
+                        break
+                    end
+                end
+            end
+            local entry = slots[store]
+            if type(entry) ~= "table" or entry.binding_id ~= job.binding or entry.subscription_url ~= job.url or entry.proxy_name ~= job.name then
                 return { status = "skipped", reason = "Subscription association changed during download" }
             end
-            local current_section
-            for _, sec in ipairs(M.get_proxy_sections()) do
-                if sec.name == job.section then current_section = sec; break end
-            end
-            if not current_section or current_section.proxy_config_type ~= job.proxy_type or
-                current_section.proxy_links[job.slot + 1] ~= job.link then
-                return { status = "skipped", reason = "Proxy slot changed during download" }
-            end
             local function apply_current()
+                local current_section = M.current_section(job.section)
+                if not current_section or current_section.proxy_config_type ~= job.proxy_type then
+                    return { status = "skipped", reason = "Proxy slot changed during download" }
+                end
+                local _, positions = M.resolve_slots(slots,current_section.proxy_links,M.legacy_history(job.section,job.proxy_type))
+                local pos = positions[store]
+                if not pos or current_section.proxy_links[pos] ~= job.link then
+                    return { status = "skipped", reason = "Proxy owner changed during download" }
+                end
+                job.slot = pos-1
                 local live_link, live_err, _, live_kind = M.current_proxy_link(job.section, job.proxy_type, job.slot)
                 if not live_link then
                     if live_kind == "missing_slot" then return { status = "skipped", reason = "Proxy slot removed during download" } end
@@ -859,8 +1040,16 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
                 if not proxy or not proxy.link then return { status = "failed", error = fetch_err or "Subscription download failed" } end
                 local valid, link_err = M.validate_proxy_link(proxy.link)
                 if not valid then return { status = "failed", error = link_err } end
+                if claimed_by_another(slots,store,proxy.link) then
+                    return {status="failed",error="Another subscription claims the downloaded node; review its association first"}
+                end
                 -- Retain every unrelated field from the *current* state. Stage
                 -- it before config mutation so write/close failures are a barrier.
+                local id = entry.binding_id or result.operation_id.."-"..(2*job.store)
+                local ok, err, partial, unknown = protect_legacy(subs,subs_file,current_section,pos,entry,id)
+                state_applied = partial == true or (not job.binding and entry.binding_id ~= nil and ok == true)
+                if not ok then return {fatal=true,error=err,unknown=unknown} end
+                entry.binding_id,entry.binding_key,entry.proxy_name = id,node_key(proxy.link),proxy.name
                 entry.last_updated = os.date("%H:%M %d.%m.%Y") .. " (" .. M.clean_log_field(mode) .. ")"
                 local stage, stage_err = M.stage_subs(subs, subs_file)
                 if not stage then return { fatal = true, error = stage_err } end
@@ -897,7 +1086,8 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
             return applied
         end
         local ran, outcome = pcall(function()
-            proxy, fetch_err, attempt = M.do_update_subscription(job.section, job.slot, job.url, job.name)
+            if not job.link then return {status="skipped",reason="No unique live owner. Review the unresolved association."} end
+            proxy, fetch_err, attempt = fetch_successor(job.section, job.url, job.link)
             local observed
             local reconciled, lock_err, uncertain = SRV.with_lock("subscriptions", function()
                 observed = reconcile_current()
@@ -919,7 +1109,7 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
             result.updated = result.updated + 1
         end
         if state_applied then result.applied = true end
-        local detail = { section = job.section, slot = job.slot, proxy = M.clean_log_field(job.name),
+        local detail = { section = job.section, slot = job.slot, proxy = M.clean_log_field(state_applied and proxy and proxy.name or job.name),
             status = outcome.status or "failed", error = outcome.error and M.clean_log_field(outcome.error), reason = outcome.reason }
         if attempt and attempt > 1 and (detail.status == "updated" or detail.status == "unchanged") then
             detail.status = detail.status .. " (retry " .. attempt .. ")"
@@ -939,7 +1129,35 @@ function M.update_all_subscriptions(subs_file, log_file, log_max, mode)
     return record_operation(result)
 end
 
-function M.attach_subscription(subs_file, log_file, log_max, section_name, slot_index, subscription_url, proxy_name, new_link)
+-- Capture the displayed link and association before a browser Fetch. Resolve
+-- that same link again on submission, even when it moved to another position.
+function M.slot_context(slots, section, index, expected)
+    local links = section.proxy_links
+    local link = expected and expected.link or links[index+1]
+    if not link then return nil,"Proxy slot not found" end
+    local pos
+    for i, current in pairs(links) do
+        if node_key(current) == node_key(link) then
+            if pos then return nil,"Ambiguous proxy; refresh and review duplicate nodes" end
+            pos = i
+        end
+    end
+    if not pos or links[pos] ~= link then return nil,"Proxy slot changed; refresh before attaching" end
+    local owners = M.resolve_slots(slots,links,M.legacy_history(section.name,section.proxy_config_type))
+    local store = owners[pos]
+    if store == false then return nil,"Conflicting subscription associations" end
+    local entry = slots[store] or {}
+    if expected and (expected.binding ~= (entry.binding_id or "") or expected.url ~= (entry.subscription_url or "") or
+        expected.name ~= (entry.proxy_name or "")) then return nil,"Subscription changed; refresh before continuing" end
+    return {link=link, pos=pos, store=store, binding=entry.binding_id or "", url=entry.subscription_url or "",
+        name=entry.proxy_name or "", proxy_type=section.proxy_config_type}
+end
+
+function M.current_section(section_name)
+    for _,sec in ipairs(M.get_proxy_sections()) do if sec.name == section_name then return sec end end
+end
+
+function M.attach_subscription(subs_file, log_file, log_max, section_name, slot_index, subscription_url, proxy_name, new_link, expected)
     slot_index = tonumber(slot_index or "-1")
     if not slot_index or slot_index < 0 or slot_index > 999 or slot_index ~= math.floor(slot_index) or
         section_name == "" or new_link == "" then return { error = "Missing required parameters" } end
@@ -956,15 +1174,14 @@ function M.attach_subscription(subs_file, log_file, log_max, section_name, slot_
         if not subs then admission = { error = read_err }; return admission end
         local slots, slots_err = M.subscription_slots(subs, section_name)
         if not slots then admission = { error = slots_err }; return admission end
-        local section
-        for _, sec in ipairs(M.get_proxy_sections()) do if sec.name == section_name then section = sec; break end end
+        local section = M.current_section(section_name)
         if not section then admission = { error = "Section not found or not a proxy section" }; return admission end
-        local current = section.proxy_links[slot_index + 1]
-        if type(current) ~= "string" then admission = { error = "Proxy slot not found" }; return admission end
-        local live, err = M.current_proxy_link(section_name, section.proxy_config_type, slot_index)
+        local context,why = M.slot_context(slots,section,slot_index,expected)
+        if not context then admission = {error=why}; return admission end
+        local live, err = M.current_proxy_link(section_name, section.proxy_config_type, context.pos-1)
         if not live then admission = { error = err }; return admission end
-        if live ~= current then admission = { error = "Proxy slot changed; refresh before attaching" }; return admission end
-        admission = { link = current, proxy_type = section.proxy_config_type }
+        if live ~= context.link then admission = { error = "Proxy slot changed; refresh before attaching" }; return admission end
+        admission = context
         return admission
     end)
     if not snapshot then
@@ -987,14 +1204,38 @@ function M.attach_subscription(subs_file, log_file, log_max, section_name, slot_
             local slots, slots_err = M.subscription_slots(subs, section_name)
             if not slots then return { error = slots_err } end
             local function publish()
+                local sec = M.current_section(section_name)
+                if not sec or sec.proxy_config_type ~= snapshot.proxy_type then return {error="Proxy section changed"} end
+                local current,why = M.slot_context(slots,sec,slot_index,snapshot)
+                if not current then return {error=why} end
+                slot_index = current.pos-1
                 local live, live_err = M.current_proxy_link(section_name, snapshot.proxy_type, slot_index)
                 if not live then return { error = live_err } end
                 if live ~= snapshot.link then return { error = "Proxy slot changed; refresh before attaching" } end
-                local entry = type(slots[slot_index + 1]) == "table" and slots[slot_index + 1] or {}
+                for pos,link in pairs(sec.proxy_links) do
+                    if pos ~= current.pos and node_key(link) == node_key(new_link) then
+                        return {error="The selected node already belongs to another slot"}
+                    end
+                end
+                local store = current.store or current.pos
+                if not current.store and slots[store] then
+                    store = 1
+                    while slots[store] do store=store+1 end
+                end
+                if claimed_by_another(slots,store,new_link) then
+                    return {error="Another subscription claims the selected node; review its association first"}
+                end
+                local entry = slots[store] or {}
+                slots[store],subs[section_name] = entry,slots
+                local old_id = entry.binding_id or result.operation_id.."-"..(2*store)
+                local previously_bound = entry.binding_id ~= nil
+                local protected,why,partial,uncertain = protect_legacy(subs,subs_file,sec,current.pos,entry,old_id)
+                state_applied = partial == true or (protected == true and not previously_bound and entry.binding_id ~= nil)
+                if not protected then return {error=why,unknown=uncertain} end
+                entry.binding_id = node_key(live) == node_key(new_link) and old_id or result.operation_id.."-"..(2*store+1)
+                entry.binding_key = node_key(new_link)
                 entry.subscription_url, entry.proxy_name = subscription_url, proxy_name
                 entry.last_updated = os.date("%H:%M %d.%m.%Y") .. " (manual)"
-                for i = 1, slot_index do if slots[i] == nil then slots[i] = false end end
-                slots[slot_index + 1], subs[section_name] = entry, slots
                 local stage, stage_err = M.stage_subs(subs, subs_file)
                 if not stage then return { error = "Failed to save data", details = stage_err } end
                 local changed = live ~= new_link

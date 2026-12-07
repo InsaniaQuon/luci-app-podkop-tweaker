@@ -707,7 +707,7 @@ function checkedSubscriptionResult(fields = {}) {
 function slotUpdate(s) {
     const button = s.button('ps-sub-btn-update');
     s.get('ps-subs-content').dispatch('click', { target: button });
-    s.last('/fetch').reply({ success: true, proxies: [{ name: 'Current proxy', link: 'vless://fixture@proxy.test:443' }] });
+    assert.equal(new URLSearchParams(s.last('/attach').body).get('action'), 'update');
     return button;
 }
 function openSubscription(s, section = 'main', index = 0) {
@@ -777,7 +777,7 @@ for (const action of ['all', 'attach']) for (const unchanged of [false, true]) f
     s.tick(60000);
     assertProblemNotice(notice, 'warning'); assertDiagnosticBody(notice, body);
     assert.equal(s.requests.filter(r => r.url === endpoint).length, 1, 'no automatic/reentrant POST replay: ' + label);
-    assert.equal(s.requests.filter(r => r.method === 'POST').length, action === 'all' ? 1 : 2, 'metadata inspection adds no other mutation POST: ' + label);
+    assert.equal(s.requests.filter(r => r.method === 'POST').length, 1, 'metadata inspection adds no other mutation POST: ' + label);
 }
 for (const action of ['all', 'attach']) for (const unchanged of [false, true]) {
     const s = subscriptions();
@@ -1127,13 +1127,13 @@ for (const close of ['cancel', 'backdrop']) for (const late of lateFetches) {
 for (const leaveOpen of [false, true]) {
     const s = subscriptions(), button = s.button('ps-sub-btn-update');
     s.get('ps-subs-content').dispatch('click', { target: button });
-    const old = s.last('/fetch');
+    const old = s.last('/attach');
     const currentButton = openSubscription(s, 'other', 1);
     s.get('ps-subs-content').buttons = [button, currentButton];
     const current = fetchSubscription(s, 'https://current-sub.test');
     if (!leaveOpen) s.escape();
     const status = s.get('ps-sub-fetch-status').textContent;
-    old.reply({ success: true, proxies: [{ name: 'First alternative', link: 'vless://first@test:443' }, { name: 'Second alternative', link: 'vless://second@test:443' }] });
+    old.reply({success: false, error: 'Multiple matching proxies. Use Change to select a node.'});
     assert.equal(s.get('ps-sub-modal').style.display, leaveOpen ? 'flex' : 'none', 'old per-slot Fetch cannot force a proxy-picker opening');
     assert.equal(s.get('ps-sub-url').value, 'https://current-sub.test');
     assert.equal(s.get('ps-sub-proxy-list').innerHTML, '');
@@ -1141,7 +1141,7 @@ for (const leaveOpen of [false, true]) {
     assert.equal(s.get('ps-sub-fetch-btn').disabled, leaveOpen);
     assert.equal(button.disabled, false, 'the old read still releases its owned slot gate');
     assert.match(s.get('ps-slot-status-main-0').textContent, /Use Change to select/);
-    assert.equal(s.requests.filter(r => r.url === '/attach').length, 0);
+    assert.equal(s.requests.filter(r => r.url === '/attach').length, 1, 'no replay or implicit Change');
     current.reply({ success: true, proxies: [] });
 }
 

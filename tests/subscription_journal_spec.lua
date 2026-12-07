@@ -3,7 +3,7 @@ local H = require("pt_harness")
 local SUBS, LOG, CFG = "/etc/config/podkop-tweaker-subs.json", "/etc/config/pt-update.log", "/etc/config/podkop"
 local SUB_LOCK, SERVICE_LOCK = "/var/lock/podkop-tweaker-subscriptions.lock", "/var/lock/podkop-tweaker-podkop.lock"
 local TS = "12:00 19.10.2026"
-local OLD, NEW = "vless://old@host:443#node", "vless://new@host:443#node"
+local OLD, NEW = "vless://old@host:443#node", "vless://old@host:443?type=xhttp#node"
 local BASE = "config section 'main'\n option connection_type 'proxy'\n option proxy_config_type 'url'\n option proxy_string '" .. OLD .. "'\n"
 local STATE = '{"main":[{"subscription_url":"https://provider.test/main","proxy_name":"node"}]}'
 local original_date = os.date
@@ -474,7 +474,10 @@ describe("concurrent completion and pending-aware retention", function()
     it("completes same-minute coroutine actors in reverse order and preserves concurrent journal bytes", function()
         local other_old = "vless://old@other:443#node"
         local config = BASE .. "config section 'other'\n option proxy_string '" .. other_old .. "'\n"
-        local s = begin({ config = config, uci = { podkop = {
+        local s = begin({ config = config, fetch = function(command)
+            local link = command:find("/other",1,true) and "vless://old@other:443?type=xhttp#node" or NEW
+            return link.."\nPT_CURL_EXIT:0\n"
+        end, uci = { podkop = {
             H.sec("main", "section", { connection_type = "proxy", proxy_config_type = "url", proxy_string = OLD }),
             H.sec("other", "section", { connection_type = "proxy", proxy_config_type = "url", proxy_string = other_old }) } } })
         local a, b
