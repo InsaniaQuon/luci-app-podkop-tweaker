@@ -38,7 +38,7 @@ function discover(source, key, proxy) {
 	if (source === 'theme') return pkg.themeRelease(pkg.github(pkg.argon, null, proxy));
 	if (source === 'podkop') return { version: builds.base(pkg.github(pkg.podkop, null, proxy).tag_name) };
 	assert(source === 'tweaker');
-	return require('pt.channel').release(proxy);
+	return require('pt.channel').release(proxy,true);
 }
 
 function enabled(source, key) {
@@ -112,6 +112,10 @@ function view() {
 				available = !!length(pkg.steps(data, installed));
 				result.argon_theme_update_available = available;
 				result.argon_theme_latest = data.version;
+			} else if (data.classic_version != null) {
+				const version = builds.base(data.classic_version);
+				assert(version === data.classic_version && index(version,'4.') === 0,'Invalid classic release');
+				result.tweaker_classic_version = version;
 			} else {
 				require('pt.update').asset(data);
 				result.tweaker_latest = data.version;

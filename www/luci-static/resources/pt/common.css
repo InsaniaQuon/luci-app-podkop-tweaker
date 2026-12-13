@@ -170,7 +170,8 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-config-editor:focus{outline:none;box-shadow:inset 0 0 0 2px var(--ps-primary)}
 .ps-editor-wrap.ps-copy-editor{position:relative;background:var(--ps-editor-bg)}
 .ps-copy-editor>.ps-line-numbers,.ps-copy-editor>.ps-config-editor{box-sizing:border-box;min-height:0}
-.ps-service-status{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
+.ps-service-status{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+.ps-service-status .ps-status-text{font-size:13px;font-weight:600;margin-right:6px}
 .ps-status-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
 .ps-status-dot.running{background:var(--ps-success)}
 .ps-status-dot.stopped{background:var(--ps-error)}
@@ -185,6 +186,14 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-diff-mark{font-weight:700;margin-right:2px}
 .ps-diff-stats{margin:0 0 12px;font-size:13px;color:var(--ps-text-dim)}
 .ps-modal .ps-modal-wide{max-width:800px;min-width:500px}
+#ps-params-modal .ps-modal-content{width:100%;max-width:980px;min-width:0}
+#ps-params-modal .ps-modal-footer{flex-wrap:wrap}
+#ps-params-modal .ps-modal-content>table td,#ps-params-modal code{overflow-wrap:anywhere}
+#ps-dns-profiles .ps-sysinfo-table :is(th,td){white-space:normal;padding:8px}
+@media(max-width:640px){
+    #ps-params-modal .ps-modal-content>table td:first-child{white-space:normal!important}
+    #ps-params-modal code{white-space:normal}
+}
 .ps-ie-block{padding:0 0 14px;border-bottom:1px solid var(--ps-border)}
 .ps-ie-block:last-child{border-bottom:none}
 .ps-ie-desc{margin-bottom:12px}

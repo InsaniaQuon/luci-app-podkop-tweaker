@@ -186,7 +186,7 @@ function markup(info, html) {
             </div>
         </div>
 
-        <div class="ps-split-right">
+        <div class="ps-split-right ps-run-log">
             <div class="cbi-section">
                 <div class="ps-update-block">
                     <div class="ps-sysinfo-header">
@@ -198,7 +198,7 @@ function markup(info, html) {
                     <div class="ps-log-settings-note">
                         <strong>&#9888; Note:</strong> The log is cleared before each run (single test or Run All) and shows only that run. It survives a page refresh until the next run starts.
                     </div>
-                    <div class="ps-log-viewer-wrap" id="ps-diaglog-wrap" style="max-height:560px;">
+                    <div class="ps-log-viewer-wrap" id="ps-diaglog-wrap">
                         <div style="padding:10px;font-size:13px;color:var(--ps-text-dim)">No tests run yet.</div>
                     </div>
                 </div>
@@ -220,7 +220,16 @@ function markup(info, html) {
 .ps-chain-ok{color:var(--ps-success);font-weight:600}
 .ps-chain-fail{color:var(--ps-error);font-weight:600}
 .ps-sysinfo-table td{white-space:normal;word-break:break-word}
-#ps-diaglog-wrap .ps-log-detail-line{white-space:normal;word-break:break-word}
+#ps-diaglog-wrap .ps-log-summary,#ps-diaglog-wrap .ps-log-detail-line{white-space:normal;overflow-wrap:anywhere}
+/* In two columns the tests determine the available height. Only excess log
+   content scrolls. In a single column the log stays in the normal page flow. */
+@media(min-width:769px){
+    .ps-run-log{align-self:stretch}
+    .ps-run-log,.ps-run-log>.cbi-section{display:grid;grid-template-columns:minmax(0,1fr)}
+    .ps-run-log .ps-update-block{display:grid;grid-template-rows:auto auto minmax(0,1fr);margin-bottom:0}
+    .ps-run-log .ps-copy-panel{contain:size;margin-bottom:0}
+    #ps-diaglog-wrap{height:100%}
+}
 #ps-leak-upstream{white-space:pre-line}
 .ps-dns-observation-note{margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--ps-text-muted)}
 .ps-extended-divider{width:100%;height:2px;background:var(--ps-border-strong);border:none;border-radius:1px;margin:24px 0 16px}

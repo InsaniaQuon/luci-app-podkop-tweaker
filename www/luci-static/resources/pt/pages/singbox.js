@@ -26,7 +26,7 @@ function markup(info, html) {
             <div class="ps-service-status" id="ps-service-status">
                 <span class="ps-status-dot checking" id="ps-status-dot"></span>
                 <span class="ps-status-text" id="ps-status-text">Checking...</span>
-                <button class="btn cbi-button" id="ps-toggle-btn" style="display:none;margin-left:6px;font-size:11px;padding:2px 8px;"></button>
+                <button class="btn cbi-button" id="ps-toggle-btn" style="display:none;"></button>
             </div>
         </div>
 

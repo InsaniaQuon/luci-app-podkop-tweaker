@@ -52,6 +52,27 @@ function fixture() {
     return { take, requests, redirects, get: document.getElementById, confirm: () => { confirmed = true; } };
 }
 
+{
+    const { take, requests, get, confirm } = fixture();
+    take('GET', 'system_info').reply(200, {
+        tweaker_version:'5.0.1', tweaker_latest:'5.0.0', tweaker_sha256:'ab'.repeat(32),
+        tweaker_download_url:'https://example.test/previous.tar.gz'
+    });
+    const oldAction = get('ps-tweaker-downgrade-btn').click;
+    get('ps-check-updates').click();
+    take('POST', 'check_updates').reply(200, {
+        tweaker_version:'5.0.1', tweaker_classic_version:'4.16.0',
+        checks: { podkop:{update_available:false}, tweaker:{update_available:false} }
+    });
+    const row = get('ps-info-tweaker').innerHTML;
+    assert.match(row, /v5\.0\.1 .*Newer than repo v4\.16\.0/);
+    assert.doesNotMatch(row, /<button/);
+    assert.equal(get('ps-update-status').textContent, 'Podkop: up to date  |  Tweaker: newer than repo');
+    confirm();
+    oldAction();
+    assert.equal(requests.length, 0, 'a previous offer cannot install the comparison version');
+}
+
 for (const downgrade of [false, true]) {
     const { take, requests, redirects, get, confirm } = fixture();
     const target = downgrade ? '5.0.0' : '5.10.0';

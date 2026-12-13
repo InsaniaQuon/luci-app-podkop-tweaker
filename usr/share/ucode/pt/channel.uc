@@ -5,16 +5,17 @@ const repo = 'InsaniaQuon/luci-app-podkop-tweaker';
 const key = 'untrusted comment: Podkop Tweaker 5.x release index\nRWSUWis0o378KI2uXNQ2YpNrLmIih+o5UWpg+Evdj+Y7vS1uHyUjFV8H\n';
 const kit = '/root/pt-tweaker-upgrade';
 
-function latest(rows) {
+function latest(rows, includeClassic) {
 	assert(type(rows) === 'array' && length(rows) <= 5, 'Invalid release list');
 	let newest;
 	for (let row in rows) {
 		if (row?.draft !== false || type(row.tag_name) !== 'string' ||
-			!match(row.tag_name,/^v5\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/)) continue;
+			!match(row.tag_name,/^v[45]\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/)) continue;
+		if (index(row.tag_name,'v4.') === 0 && (includeClassic !== true || row.prerelease !== false)) continue;
 		const version = builds.base(row.tag_name);
 		if (!newest || builds.compare(version+'-r0',newest+'-r0') > 0) newest = version;
 	}
-	return assert(newest,'No published Tweaker 5.x release');
+	return assert(newest,includeClassic ? 'No published Tweaker release' : 'No published Tweaker 5.x release');
 }
 
 function classic(asset, v) {
@@ -53,12 +54,16 @@ function verify(raw, signature, expected) {
 	return validate(io.decode(raw),expected);
 }
 
-function release(proxy) {
+function release(proxy, includeClassic) {
 	function get(url,limit) {
 		const result = net.fetch(url,{proxy,secure:true,seconds:20,limit});
 		return assert(result.data,'Cannot download Tweaker release metadata');
 	}
-	const version = latest(io.decode(get(`https://api.github.com/repos/${repo}/releases?per_page=5`,262144)));
+	const rows = io.decode(get(`https://api.github.com/repos/${repo}/releases?per_page=5`,262144));
+	const version = latest(rows,includeClassic);
+	// Before the first native release, System Information can compare against
+	// a public classic tag. It has no install descriptor or download authority.
+	if (index(version,'4.') === 0) return { classic_version:version };
 	const url = `https://github.com/${repo}/releases/download/v${version}/channel.json`;
 	return verify(get(url,65536),get(url+'.sig',1024),version).target;
 }

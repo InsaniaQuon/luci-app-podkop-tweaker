@@ -233,30 +233,33 @@ function mount(PT) {
         }
     }
 
+    function olderRepoVersion(data) {
+        const repo = data.tweaker_latest || data.tweaker_classic_version;
+        return repo && versionLt(repo, data.tweaker_version) ? repo : null;
+    }
+
     function renderTweakerRow(data) {
         var cell = document.getElementById('ps-info-tweaker');
         var ver = data.tweaker_version || 'unknown';
         var latest = data.tweaker_latest || null;
+        var older = olderRepoVersion(data);
         tweakerLatest = latest;
         tweakerDigest = data.tweaker_sha256 || '';
-        tweakerDownloadUrl = /^[0-9a-f]{64}$/.test(tweakerDigest) ? (data.tweaker_download_url || '') : '';
+        tweakerDownloadUrl = latest && /^[0-9a-f]{64}$/.test(tweakerDigest) ? (data.tweaker_download_url || '') : '';
 
-        if (!latest) {
-            cell.textContent = 'v' + ver;
-            return;
-        }
-
-        var lt = versionLt(ver, latest);
-        var gt = versionLt(latest, ver);
-
-        if (lt) {
+        if (latest && versionLt(ver, latest)) {
             cell.innerHTML = 'v' + PT.escapeHtml(ver) + ' <span class="ps-ver-outdated">(Update available v' + PT.escapeHtml(latest) + ')</span>' +
                 ' <button class="btn cbi-button cbi-button-apply" id="ps-tweaker-update-btn" style="font-size:12px;padding:2px 8px">Update from Git</button>' +
                 '<span id="ps-tweaker-status" style="font-size:12px;margin-left:6px"></span>';
             var btn = document.getElementById('ps-tweaker-update-btn');
             if (btn) { btn.disabled = webPending || !tweakerDownloadUrl; btn.addEventListener('click', function() { doUpdateTweaker(false); }); }
-        } else if (gt) {
-            cell.innerHTML = 'v' + PT.escapeHtml(ver) + ' <span style="font-size:12px;color:var(--ps-warning)">(Newer than repo v' + PT.escapeHtml(latest) + ')</span>' +
+        } else if (older) {
+            const notice = 'v' + PT.escapeHtml(ver) + ' <span class="ps-ver-outdated">(Newer than repo v' + PT.escapeHtml(older) + ')</span>';
+            if (!latest) {
+                cell.innerHTML = notice;
+                return;
+            }
+            cell.innerHTML = notice +
                 ' <button class="btn cbi-button ps-downgrade-offset" id="ps-tweaker-downgrade-btn" style="font-size:12px;padding:2px 8px">Downgrade from Git</button>' +
                 '<span id="ps-tweaker-status" style="font-size:12px;margin-left:6px"></span>';
             var dgBtn = document.getElementById('ps-tweaker-downgrade-btn');
@@ -457,7 +460,8 @@ function mount(PT) {
                 const failed = check?.error || typeof check?.update_available !== 'boolean';
                 if (failed) problems.push(label + ': ' + (check?.error || 'No current release facts'));
                 bits.push(label + ': ' + (failed ? 'error' : check.resume_available ? 'resume available' :
-                    check.update_available ? 'update available' : 'up to date'));
+                    check.update_available ? 'update available' :
+                    source === 'tweaker' && olderRepoVersion(resp) ? 'newer than repo' : 'up to date'));
             }
             if (problems.length) PT.setErr(updateStatus, bits.join('  |  '), problems.join('\n'));
             else setUpdateStatus(bits.join('  |  '), 'success');
