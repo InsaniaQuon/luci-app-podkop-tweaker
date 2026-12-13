@@ -7,7 +7,7 @@ function install(PT, operations) {
 	PT.postJson = function(url, params, cb, timeout) {
 		const operation = url.split('/').pop();
 		if (!operations.includes(operation)) return submit(url, params, cb, timeout);
-		const id = PT.newOperationId();
+		const id = typeof params === 'string' && new URLSearchParams(params).get('restart_id') || PT.newOperationId();
 		const query = `${PT.api}/job_status?operation=${operation}&id=${id}`;
 		const deadline = Date.now() + (timeout || 180000);
 		let ended = false, timer, watchdog;
@@ -47,7 +47,8 @@ function install(PT, operations) {
 						if (!data || typeof data !== 'object' || Array.isArray(data)) return uncertain('Invalid job result');
 						if (job.state === 'failed' || data.error || data.success === false) {
 							return finish(null, { kind: 'application', data, message: data.error || 'Operation failed',
-								unknown: !!data.unknown, applied: !!data.applied, details: data.details }, { status });
+								unknown: !!data.unknown, applied: !!data.applied, details: data.details, phase: data.phase,
+								resume_available: data.resume_available === true, partial: data.partial === true }, { status });
 						}
 						return finish(data, null, { status });
 					}

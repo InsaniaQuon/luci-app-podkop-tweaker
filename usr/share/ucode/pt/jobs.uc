@@ -45,6 +45,8 @@ function status(lane, id) {
 	return job;
 }
 
+function active(lane) { return observe(load(lane).job)?.state in ['queued','running']; }
+
 function admit(lane, id, operation, input, launch) {
 	assert(valid(id), 'Invalid job ID');
 	const job = io.locked('admit', () => {
@@ -52,6 +54,8 @@ function admit(lane, id, operation, input, launch) {
 		const last = observe(slot.job);
 		if (last?.id === id || id in last?.recent) return { error: 'Already submitted', id };
 		if (last?.state in ['running','queued']) return { error: 'Job in progress' };
+		if (lane in ['web','packages'] && (active(lane == 'web' ? 'packages' : 'web') || require('pt.web').holding()))
+			return { error:'Web or package operation in progress' };
 		if (last?.unknown) {
 			const stale = `${root}/request-${last.id}`;
 			if (io.stat(stale)) assert(fs.unlink(stale));
@@ -108,4 +112,4 @@ function work(lane, id, operations) {
 	});
 }
 
-return { valid, status, admit, work, observe, active: lane => observe(load(lane).job)?.state in ['queued','running'] };
+return { valid, status, admit, work, observe, active };

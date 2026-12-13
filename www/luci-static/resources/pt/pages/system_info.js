@@ -8,7 +8,6 @@ const actions = {
     "tweakerUpdate": "tweaker_git_update",
     "checkUpdates": "check_updates",
     "argonThemeUpdate": "argon_theme_update",
-    "argonThemeJob": "argon_theme_job",
     "clearCache": "clear_cache",
     "restartStatus": "restart_status",
     "engineUpdate": "engine_update"
@@ -507,18 +506,15 @@ function mount(PT) {
         if (btn) btn.disabled = true;
         if (statusEl) { statusEl.textContent = resume ? 'Resuming...' : 'Updating...'; statusEl.style.color = PT.color('info'); }
 
-        // 4.11.0: a detached worker owns the pipeline. The page only observes
-        // the admitted job and then verifies the restart; a lost response or
-        // timeout never re-POSTs the mutation.
         PT.runThemeJob({
             url: PT.urls.argonThemeUpdate,
-            jobUrl: PT.urls.argonThemeJob,
+            resume,
             status: statusEl,
             expectedVersion: lastData && lastData.argon_theme_latest,
             onTerminal: function(error) {
                 webPending = false;
                 checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = false;
-                if (btn) btn.disabled = false;
+                if (btn) btn.disabled = !!error?.unknown;
                 if (error) {
                     if (statusEl) PT.setErr(statusEl, error.message, error.details);
                     if (error.unknown) {

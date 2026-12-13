@@ -1,6 +1,8 @@
 'use strict';
 // The worker resolves operations from local code only, never from a caller-supplied path.
 return {
+	argon_theme_update: { lane:'web', timeout:1200, run:p => require('pt.theme').apply(p) },
+	clear_cache: { lane:'web', timeout:60, run:p => require('pt.web').flush(p) },
 	check_updates: { lane: 'releases', timeout: 210, run: p => require('pt.system').check(p) },
 	engine_update: { lane: 'packages', timeout: 920, run: p => require('pt.engine').apply(p) },
 	update_start: { lane: 'packages', timeout: 65, run: () => require('pt.system').terminal() },

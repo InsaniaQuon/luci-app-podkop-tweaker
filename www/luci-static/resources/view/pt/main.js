@@ -12,8 +12,16 @@ const jobState = rpc.declare({
 });
 
 const tabs = {
+	config: 'Podkop Config',
+	stubby: 'Stubby Config',
+	singbox: 'Sing-box Config',
 	diagnostics: 'Diagnostics',
-	'system-info': 'System Information'
+	subscriptions: 'Subscriptions',
+	argon: 'Argon Config',
+	'import-export': 'Import/Export',
+	'system-info': 'System Information',
+	update: 'Local Update',
+	about: 'About'
 };
 
 function header(info, base, current) {
@@ -45,25 +53,39 @@ return view.extend({
 			throw new Error('Cannot identify Podkop Tweaker');
 		const path = L.env.requestpath;
 		const base = L.url(...path.slice(0, 3));
-		const key = path[3] || 'diagnostics';
-		if (!Object.hasOwn(tabs, key) || key === 'argon' && !info.showArgon) throw new Error('Unavailable tab');
+		const key = path[3] || 'config';
+		if (!Object.hasOwn(tabs, key)) throw new Error('Unavailable tab');
+		if (key === 'argon' && info.showArgon !== true) {
+			location.replace(base + '/config');
+			return;
+		}
+		if (key === 'import-export') {
+			const response = await fetch(base + '/api/backup_info', { cache: 'no-store' });
+			const facts = await response.json();
+			if (!response.ok || facts.error) throw new Error(facts.details || 'Cannot read backup metadata');
+			Object.assign(info, facts);
+		}
 		const css = E('link', { rel: 'stylesheet', href: L.resource('pt/common.css') + '?v=' + info.version + '-' + info.revision });
 		document.head.appendChild(css);
 		return { key, base, info, page: await L.require('pt.pages.' + key.replace('-', '_')) };
 	},
-	render({ key, base, info, page }) {
+	render(data) {
+		if (!data) return E('div');
+		const { key, base, info, page } = data;
 		const root = E('div', { 'data-pt-page': key, 'data-pt-version': info.version });
 		root.innerHTML = page.markup(info, html);
 		root.querySelector('[data-pt-header]').replaceWith(...header(info, base, key));
 		const api = base + '/api', urls = {};
 		for (const [name, path] of Object.entries(page.actions)) urls[name] = api + '/' + path;
-		const PT = { version: info.version, csrf: L.env.token, urls, api, jobState, hiddenItems: info.showArgon ? ['fragment'] : ['fragment','argon'] };
+		const PT = { version: info.version, csrf: L.env.token, urls, api, jobState, configPath: info.config_path,
+			hiddenItems: info.showArgon ? ['fragment'] : ['fragment','argon'] };
 		// LuCI attaches the returned view after render(). Bind only to this mounted view.
 		requestAnimationFrame(() => {
 			if (!root.isConnected) return;
 			common.initialize(PT);
 			jobs.install(PT, ['diag_dns','diag_proxy','diag_e2e','diag_dns_round','dns_observation_start',
-				'dns_observation_results','subscription_attach','update_all_subs','check_updates','engine_update','update_start']);
+				'dns_observation_results','subscription_attach','update_all_subs','check_updates','engine_update','update_start',
+				'argon_theme_update','clear_cache']);
 			page.mount(PT);
 		});
 		return root;

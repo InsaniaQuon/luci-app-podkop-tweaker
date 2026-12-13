@@ -14,6 +14,13 @@ const methods = {
 
 require('pt.config').routes(methods);
 require('pt.subscriptions').routes(methods);
+require('pt.argon').routes(methods);
+methods.backup_info = { run:() => require('pt.bundle').backups() };
+methods.export_bundle = { run:p => require('pt.bundle').download(p) };
+methods.import_bundle = { post:true, limit:4194304, run:p => require('pt.bundle').restore(p) };
+methods.stubby_init_check = { run:() => require('pt.stubby').check() };
+methods.stubby_init_fix = { post:true, run:() => require('pt.stubby').fix() };
+methods.apply_recommended_stubby = { post:true, run:() => require('pt.stubby').apply() };
 const schedule = require('pt.schedule');
 methods.settings_read = { run: schedule.settings };
 methods.settings_save = { post: true, run: schedule.save };
@@ -24,9 +31,13 @@ methods.outbound_policy_apply = { post: true, run: p => require('pt.outbound').a
 methods.stubby_chain_info = { run: () => require('pt.diagnostics').chain() };
 methods.diag_dns_context = { run: () => require('pt.diagnostics').context() };
 methods.system_info = { run: () => require('pt.system').view() };
+methods.restart_status = { run:p => require('pt.web').status(p.id) };
 const jobs = require('pt.jobs'), operations = require('pt.operations');
 function register(name, op) {
-	methods[name] = { post: true, run: p => jobs.admit(op.lane, p.job_id, name, p) };
+	methods[name] = { post: true, run: p => {
+		if (op.lane == 'web') assert(jobs.valid(p.restart_id) && p.job_id === p.restart_id, 'Invalid restart ID');
+		return jobs.admit(op.lane, p.job_id, name, p);
+	} };
 }
 for (let name, op in operations) register(name, op);
 methods.job_status = { run: p => {

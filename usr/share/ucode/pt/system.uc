@@ -81,9 +81,19 @@ function view() {
 	for (let source in sources) {
 		const key = current.keys[source];
 		if (!enabled(source,key)) continue;
-		const data = cached(source,key);
-		if (!data) { result.check_due = true; continue; }
 		try {
+			if (source == 'theme') {
+				const pending = require('pt.theme').pending();
+				if (pending) {
+					result.argon_theme_resume_available = true;
+					result.argon_theme_latest = pending.plan.release.version;
+					result.argon_theme_phase = pending.plan.phase;
+					result.checks.theme = { update_available:true, resume_available:true };
+					continue;
+				}
+			}
+			const data = cached(source,key);
+			if (!data) { result.check_due = true; continue; }
 			assert(!data.error, data.error);
 			let available = false;
 			if (source === 'podkop') {

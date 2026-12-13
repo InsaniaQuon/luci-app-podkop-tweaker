@@ -272,9 +272,8 @@ function initialize(PT) {
 		return Array.prototype.map.call(bytes, function (n) { return ('0' + n.toString(16)).slice(-2); }).join('');
 	};
 
-	PT.waitForRestart = function (url, id, expectedVersion, cb, legacyUrl) {
+	PT.waitForRestart = function (url, id, expectedVersion, cb) {
 		var done = false, request = null, retry = null;
-		var legacy = false, stable = 0;
 		var deadline = setTimeout(function () {
 			finish({ message: 'Restart verification timed out. The operation may already be applied; retry verification.' }, null, true);
 		}, 60000);
@@ -292,32 +291,26 @@ function initialize(PT) {
 			if (done) return;
 			var xhr = new XMLHttpRequest(), settled = false;
 			request = xhr;
-			var endpoint = legacy ? legacyUrl : url;
+			var endpoint = url;
 			xhr.open('GET', endpoint + (endpoint.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(id) + '&_pt=' + Date.now());
 			xhr.timeout = 4000;
 			function again() { if (settled || done) return; settled = true; request = null; retry = setTimeout(probe, 1000); }
-			xhr.onerror = xhr.ontimeout = xhr.onabort = function () { stable = 0; again(); };
+			xhr.onerror = xhr.ontimeout = xhr.onabort = again;
 			xhr.onload = function () {
 				if (settled || done) return;
 				var html = xhr.status === 200 && /^\s*(?:<!doctype\s+html|<html)/i.test(xhr.responseText);
-				// Older target controllers have no operation-status route. This path
-				// is enabled only by a received checked-apply ACK, never response loss.
-				if (!legacy && legacyUrl && (xhr.status === 404 || html)) { legacy = true; again(); return; }
 				if (xhr.status === 401 || xhr.status === 403 || html) {
 					finish({ message: html ? 'LuCI returned an HTML login/error page. Sign in if needed, then retry verification.' : 'LuCI session expired or access denied. Sign in, then retry verification.', details: xhr.responseText }, null, true);
 					return;
 				}
 				var data = null;
 				try { data = JSON.parse(xhr.responseText); } catch (e) {}
-				if (legacy) {
-					stable = xhr.status === 200 && data && data.version === expectedVersion ? stable + 1 : 0;
-					if (stable >= 3) { finish(null, { legacy_ready: true, installed_version: data.version }, false); return; }
-					again(); return;
-				}
 				if (xhr.status === 200 && data && data.id === id) {
 					if (data.state === 'failed') { finish({ message: data.error || 'Operation failed' }, data, false); return; }
-					var expected = data.expected_version || expectedVersion;
-					if (data.state === 'applied' && data.restarted === true && data.ready === true && (!expected || data.installed_version === expected)) {
+					if (data.state === 'applied' && data.restarted === true && data.ready === true &&
+						data.command_exit_code === 0 && /^\d+:\d+$/.test(data.before) && /^\d+:\d+$/.test(data.instance) &&
+						data.before !== data.instance && typeof data.installed_version === 'string' &&
+						data.installed_version === data.expected_version && (!expectedVersion || data.installed_version === expectedVersion)) {
 						finish(null, data, false); return;
 					}
 				}
@@ -332,7 +325,6 @@ function initialize(PT) {
 
 	PT.restartAction = function (cfg) {
 		var id = PT.newOperationId();
-		var legacyUrl = null;
 		var params = (cfg.params ? cfg.params + '&' : '') + 'restart_id=' + id;
 		function fail(error, uncertain) {
 			PT.setErr(cfg.status, error.message, error.details);
@@ -349,13 +341,13 @@ function initialize(PT) {
 			cfg.status.style.color = PT.color('info');
 			PT.waitForRestart(cfg.statusUrl || PT.urls.restartStatus, id, cfg.expectedVersion, function (error, data, uncertain) {
 				if (error) { fail(error, uncertain); return; }
-				cfg.status.textContent = data && data.legacy_ready ? 'Target version responding (legacy verification). Reloading...' : 'Operation confirmed. Reloading...';
+				cfg.status.textContent = 'Operation confirmed. Reloading...';
 				cfg.status.style.color = PT.color('success');
 				// A bounded nonce also refreshes equal-version reinstall assets.
 				var next = new URL(window.location.href);
 				next.searchParams.set('_pt_reload', id);
 				if (window.location.replace) window.location.replace(next.href); else window.location.reload();
-			}, legacyUrl);
+			});
 		}
 		PT.postJson(cfg.url, params, function (resp, error, xhr) {
 			if (error) {
@@ -365,107 +357,19 @@ function initialize(PT) {
 				return;
 			}
 			if (resp.success !== true || resp.restart_id !== id) { verify(); return; }
-			if (resp.new_version) cfg.expectedVersion = resp.new_version;
-			var version = String(resp.new_version || '').match(/^(\d+)\.(\d+)\.(\d+)/);
-			if (cfg.target === 'tweaker' && version && (+version[1] < 4 || +version[1] === 4 && +version[2] < 9)) legacyUrl = PT.urls.appVersion;
+			if (!cfg.expectedVersion) cfg.expectedVersion = resp.new_version;
 			verify();
-		}, 300000);
+		}, cfg.target === 'theme' ? 1210000 : 300000);
 		return id;
 	};
 
-	// Detached theme job flow (4.11.0): admission POST with a client-generated
-	// ID, bounded read-only job observation, then the shared restart
-	// verification. Expiry or a lost response never re-POSTs the mutation; the
-	// caller only refreshes read-only state.
 	PT.runThemeJob = function (cfg) {
-		var id = PT.newOperationId();
-		var generation = 0, done = false, timer = null;
-		var deadline = setTimeout(expired, 600000);
-		function stop() {
-			done = true;
-			clearTimeout(deadline);
-			clearTimeout(timer);
-		}
-		function finish(error, data) {
-			if (done) return;
-			stop();
-			cfg.onTerminal(error, data);
-		}
-		function expired() {
-			finish({ message: 'Theme update status is unknown: observation timed out. The job may still be running; use Refresh later.', kind: 'application', unknown: true, uncertain: true }, null);
-		}
-		function note(text, role) {
-			cfg.status.textContent = text;
-			cfg.status.style.color = PT.color(role || 'info');
-		}
-		PT.postJson(cfg.url, 'async=1&restart_id=' + id, function (resp, error) {
-			if (error) {
-				// A transport, parse or server failure leaves the admission
-				// outcome unknown: the job may already be registered and running.
-				if (error.kind !== 'application') error.unknown = true;
-				finish(error, null);
-				return;
+		const params = new URLSearchParams({ resume: cfg.resume ? '1' : '0', expected: cfg.expectedVersion });
+		return PT.restartAction({ ...cfg, target: 'theme', params: params.toString(),
+			onFailure(error, uncertain) {
+				if (!uncertain) cfg.onTerminal(error);
 			}
-			if (!resp || resp.success !== true || resp.queued !== true || resp.restart_id !== id) {
-				finish({ message: (resp && resp.error) || 'The theme update was not accepted', details: resp && resp.details, kind: 'application' }, resp);
-				return;
-			}
-			poll();
-		}, 60000);
-		function poll() {
-			if (done) return;
-			generation++;
-			var current = generation;
-			PT.getJson(cfg.jobUrl + '?id=' + encodeURIComponent(id) + '&_pt=' + Date.now(), function (data, status) {
-				if (done || current !== generation) return;
-				if (status === 401 || status === 403) {
-					finish({ message: 'LuCI session expired or access denied. Sign in, then use Refresh.', kind: 'application', uncertain: true }, null);
-					return;
-				}
-				if (!data || data.error || data.id !== id) {
-					timer = setTimeout(poll, 3000);
-					return;
-				}
-				var result = data.result || {};
-				// Interrupted and start-unconfirmed observations arrive with a
-				// non-terminal raw state; treat them as read-only terminals.
-				if (data.state === 'failed' || data.interrupted === true || data.start_unconfirmed === true) {
-					finish({
-						message: result.error || (data.interrupted === true ? 'Theme worker was interrupted' : 'Theme update failed'),
-						details: result.details, phase: result.phase, partial: result.partial === true,
-						resume_available: result.resume_available === true || data.resume_available === true,
-						unknown: result.unknown === true || data.interrupted === true || data.start_unconfirmed === true, kind: 'application'
-					}, data);
-					return;
-				}
-				if (data.state === 'queued') {
-					note('Starting theme update worker...');
-					timer = setTimeout(poll, 2000);
-					return;
-				}
-				if (data.state === 'running') {
-					note('Updating theme...');
-					timer = setTimeout(poll, 3000);
-					return;
-				}
-				if (data.state === 'completed') {
-					if (data.restart && data.restart.queued !== true) {
-						finish({ message: data.restart.error || 'Theme applied, but the web restart could not be scheduled', details: data.restart.details, kind: 'application' }, data);
-						return;
-					}
-					note('Theme update applied. Waiting for LuCI restart...', 'success');
-					PT.waitForRestart(PT.urls.restartStatus, id, result.new_version || cfg.expectedVersion, function (error) {
-						if (error) { finish(error, null); return; }
-						var next = new URL(window.location.href);
-						next.searchParams.set('_pt_reload', id);
-						if (window.location.replace) window.location.replace(next.href); else window.location.reload();
-					});
-					return;
-				}
-				timer = setTimeout(poll, 3000);
-			}, 30000);
-		}
-		return { cancel: stop };
+		});
 	};
 
 	var modalEscapeBound = false;

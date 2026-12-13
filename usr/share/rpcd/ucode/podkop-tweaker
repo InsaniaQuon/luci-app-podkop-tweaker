@@ -5,7 +5,7 @@ return {
 	'luci.podkopTweaker': {
 		identity: {
 			call: function() {
-				return { version: info.version, revision: info.revision };
+				return { ...info, ...require('pt.argon').context() };
 			}
 		},
 		job: {
