@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""v1.1.0 | Release gate using a stock OpenWrt rootfs, no APK feed or local builder."""
+"""v1.2.0 | Release gate using a stock OpenWrt rootfs, no APK feed or local builder."""
 import argparse
 import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -88,8 +87,11 @@ def exercise(work, guest):
         ["node", "-p", "[process.execPath,process.platform,process.versions.node].join('\\n')"], text=True).splitlines()
     if platform != "linux" or version != (ROOT / ".node-version").read_text().strip():
         raise RuntimeError("Linux Node pin mismatch")
-    sandbox = ([] if os.getuid() == 0 else ["sudo", "-n"]) + [
-        "bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", guest.resolve(), "/",
+    # Keep the caller's access to its 0700 scratch directory. Map that owner
+    # to root only inside the guest for OpenWrt's UID/GID checks.
+    sandbox = [
+        "bwrap", "--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0",
+        "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", guest.resolve(), "/",
         "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/etc", "--dir", "/etc/config",
         "--tmpfs", "/var", "--dir", "/var/lock", "--ro-bind", work.resolve(), "/work", "--chdir", "/work"]
     uc = [*sandbox, "/usr/bin/ucode", "-L", "/work/usr/share/ucode"]
