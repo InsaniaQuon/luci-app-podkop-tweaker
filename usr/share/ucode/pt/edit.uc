@@ -73,4 +73,78 @@ function batch(raw, changes) {
 	return candidate;
 }
 
-return { scan, batch };
+function equal(a, b, ranges) {
+	if (ranges && type(a) == 'int' && type(b) == 'string') return '' + a === b;
+	if (type(a) != type(b)) return false;
+	if (type(a) == 'array') {
+		if (length(a) != length(b)) return false;
+		for (let i, item in a) if (!equal(item, b[i], ranges)) return false;
+		return true;
+	}
+	if (type(a) != 'object') return a === b;
+	if (length(a) != length(b)) return false;
+	for (let k, v in a) if (!exists(b, k) || !equal(v, b[k], ranges)) return false;
+	return true;
+}
+
+// Edit only the specified scalar options. Null removes an option. No UCI
+// re-export: retain comments, list ordering and every unrelated source byte.
+function options(raw, section, kind, changes) {
+	assert(match(section, /^[a-zA-Z0-9_]+$/) && match(kind, /^[a-zA-Z0-9_]+$/));
+	const expected = config.parse(raw), found = expected[section], missing = { ...changes };
+	const chunks = [];
+	let from = 0, inside = false, seen = false;
+	for (let name, value in changes) {
+		assert(match(name, /^[a-zA-Z0-9_]+$/) && (value == null || type(value) == 'string'));
+		if (found) {
+			if (value == null) delete found[name];
+			else found[name] = value;
+		}
+	}
+	function append(end) {
+		push(chunks, substr(raw, from, end - from));
+		from = end;
+		for (let name, value in missing) {
+			if (value == null) continue;
+			if (end && substr(raw, end-1, 1) != '\n') push(chunks, '\n');
+			push(chunks, `\toption ${name} ${io.quote(value)}\n`);
+		}
+	}
+	scan(raw, words => {
+		const verb = words[0].value, key = words[1]?.value, token = words[2];
+		if (verb == 'config') {
+			if (inside) append(words[0].start);
+			inside = token?.value === section;
+			if (inside) {
+				assert(!seen && key === kind && found?.['.type'] === kind, 'Unexpected UCI section');
+				seen = true;
+			}
+		} else if (inside && exists(changes, key)) {
+			assert(verb == 'option' && length(words) == 3 && exists(missing, key), 'Ambiguous UCI option');
+			const value = changes[key];
+			const start = value == null ? words[0].start : token.start;
+			push(chunks, substr(raw, from, start - from));
+			if (value != null) push(chunks, io.quote(value));
+			from = token.end;
+			delete missing[key];
+		}
+	});
+	if (!seen) {
+		assert(!found, 'Unsupported UCI section layout');
+		push(chunks, substr(raw, from), `\nconfig ${kind} '${section}'\n`);
+		from = length(raw);
+	}
+	if (inside || !seen) append(length(raw));
+	else push(chunks, substr(raw, from));
+	const out = join('', chunks), actual = config.parse(out);
+	if (!seen) {
+		const fresh = assert(actual[section]);
+		assert(fresh['.type'] == kind);
+		for (let name, value in changes) assert(fresh[name] === value);
+		delete actual[section];
+	}
+	assert(equal(expected, actual), 'Unexpected UCI modification');
+	return out;
+}
+
+return { scan, batch, options, equal };
