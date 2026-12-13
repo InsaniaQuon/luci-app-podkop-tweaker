@@ -1,0 +1,12 @@
+{
+	"admin/services/podkop-tweaker": {
+		"title": "Podkop Tweaker",
+		"order": 60,
+		"action": { "type": "view", "path": "pt/main" },
+		"depends": { "acl": [ "luci-app-podkop-tweaker-v5" ] }
+	},
+	"admin/services/podkop-tweaker/api/*": {
+		"auth": { "methods": [ "cookie:sysauth_https", "cookie:sysauth_http" ] },
+		"action": { "type": "function", "module": "pt.http", "function": "dispatch" }
+	}
+}

@@ -1,0 +1,12 @@
+'use strict';
+const info = require('pt.version');
+
+return {
+	'luci.podkopTweaker': {
+		identity: {
+			call: function() {
+				return { version: info.version, revision: info.revision };
+			}
+		}
+	}
+};
