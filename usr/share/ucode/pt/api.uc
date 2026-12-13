@@ -21,6 +21,8 @@ methods.auto_update_status = { run: schedule.status };
 methods.outbound_policy = { run: () => require('pt.outbound').view() };
 methods.outbound_policy_repair = { post: true, run: () => require('pt.hook').install() };
 methods.outbound_policy_apply = { post: true, run: p => require('pt.outbound').apply(p) };
+methods.stubby_chain_info = { run: () => require('pt.diagnostics').chain() };
+methods.diag_dns_context = { run: () => require('pt.diagnostics').context() };
 const jobs = require('pt.jobs'), operations = require('pt.operations');
 function register(name, op) {
 	methods[name] = { post: true, run: p => jobs.admit(op.lane, p.job_id, name, p) };

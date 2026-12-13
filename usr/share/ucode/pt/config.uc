@@ -40,14 +40,14 @@ function checkedPath(podkop, singbox) {
 	return path;
 }
 
-function configPath() {
-	const path = checkedPath(disk('podkop').sections, disk('sing-box').sections);
+function configPath(podkop) {
+	const path = checkedPath(podkop ?? disk('podkop').sections, disk('sing-box').sections);
 	assert(fs.realpath(fs.dirname(path)) === fs.dirname(path), 'Invalid sing-box directory');
 	return path;
 }
 
-function active() {
-	const path = configPath();
+function active(podkop) {
+	const path = configPath(podkop);
 	const raw = io.read(path, JSON_MAX);
 	const data = io.decode(raw);
 	assert(type(data) == 'object' && type(data.outbounds) == 'array', 'Invalid sing-box configuration');

@@ -1,6 +1,12 @@
 'use strict';
 // The worker resolves operations from local code only, never from a caller-supplied path.
 return {
+	diag_dns: { lane: 'diagnostics', timeout: 150, run: () => require('pt.diagnostics').dns() },
+	diag_proxy: { lane: 'diagnostics', timeout: 15, run: () => require('pt.diagnostics').proxy() },
+	diag_e2e: { lane: 'diagnostics', timeout: 25, run: () => require('pt.diagnostics').e2e() },
+	diag_dns_round: { lane: 'diagnostics', timeout: 13, run: p => require('pt.diagnostics').round(p) },
+	dns_observation_start: { lane: 'diagnostics', timeout: 13, run: () => require('pt.diagnostics').observation(null) },
+	dns_observation_results: { lane: 'diagnostics', timeout: 13, run: p => require('pt.diagnostics').observation(assert(p.id)) },
 	update_all_subs: { lane: 'subscriptions', timeout: 180, run: () => require('pt.subscriptions').run('manual') },
 	subscription_attach: { lane: 'subscriptions', timeout: 180, run: p => require('pt.subscriptions').run('manual', p) }
 };

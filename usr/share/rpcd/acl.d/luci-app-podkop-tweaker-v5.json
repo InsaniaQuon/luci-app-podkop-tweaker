@@ -2,7 +2,7 @@
 	"luci-app-podkop-tweaker-v5": {
 		"description": "Read Podkop Tweaker and its configuration",
 		"read": {
-			"ubus": { "luci.podkopTweaker": [ "identity" ] }
+			"ubus": { "luci.podkopTweaker": [ "identity", "job" ] }
 		},
 		"write": {
 			"podkop-tweaker": [ "apply" ]

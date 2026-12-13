@@ -1,22 +1,70 @@
 'use strict';
 'require view';
 'require rpc';
+'require pt.common as common';
+'require pt.jobs as jobs';
 
 const identity = rpc.declare({
 	object: 'luci.podkopTweaker', method: 'identity', reject: true, nobatch: true
 });
+const jobState = rpc.declare({
+	object: 'luci.podkopTweaker', method: 'job', params: ['operation','id'], reject: true, nobatch: true
+});
+
+const tabs = {
+	diagnostics: 'Diagnostics'
+};
+
+function header(info, base, current) {
+	const context = E('span', { id: 'ps-theme-context', hidden: true, 'data-theme': L.env.media, 'data-mode': info.mode || 'normal' });
+	for (const [k,v] of Object.entries(info.appearance || {}))
+		context.setAttribute('data-' + k.replace('mono_font_', 'mono_').replaceAll('_', '-'), v);
+	const items = Object.keys(tabs).filter(key => key !== 'argon' || info.showArgon).map(key =>
+		E('li', { class: current === key ? 'cbi-tab' : 'cbi-tab-disabled' }, [
+			E('a', { href: base + '/' + key }, tabs[key])
+		]));
+	const reload = E('button', { type: 'button', class: 'btn cbi-button', click: () => location.reload() }, 'Reload');
+	return [context, E('ul', { class: 'cbi-tabmenu' }, items),
+		E('div', { class: 'ps-stale-banner', id: 'ps-stale-banner' }, [
+			document.createTextNode('Page shows cached version. Updated version available. '), reload
+		])];
+}
+
+function html(value) {
+	const span = document.createElement('span');
+	span.textContent = value ?? '';
+	return span.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
 
 return view.extend({
 	handleSaveApply: null, handleSave: null, handleReset: null,
-	load: identity,
-	render(info) {
+	async load() {
+		const info = await identity();
 		if (!/^5\.\d+\.\d+$/.test(info.version) || !Number.isInteger(info.revision))
 			throw new Error('Cannot identify Podkop Tweaker');
-		return E('div', { class: 'cbi-map', id: 'cbi-podkop-tweaker' }, [
-			E('h2', {}, ['Podkop Tweaker']),
-			E('div', { class: 'cbi-section' }, [
-				E('span', { id: 'ps-version' }, [document.createTextNode('Podkop Tweaker v' + info.version)])
-			])
-		]);
+		const path = L.env.requestpath;
+		const base = L.url(...path.slice(0, 3));
+		const key = path[3] || 'diagnostics';
+		if (!Object.hasOwn(tabs, key) || key === 'argon' && !info.showArgon) throw new Error('Unavailable tab');
+		const css = E('link', { rel: 'stylesheet', href: L.resource('pt/common.css') + '?v=' + info.version + '-' + info.revision });
+		document.head.appendChild(css);
+		return { key, base, info, page: await L.require('pt.pages.' + key.replace('-', '_')) };
+	},
+	render({ key, base, info, page }) {
+		const root = E('div', { 'data-pt-page': key, 'data-pt-version': info.version });
+		root.innerHTML = page.markup(info, html);
+		root.querySelector('[data-pt-header]').replaceWith(...header(info, base, key));
+		const api = base + '/api', urls = {};
+		for (const [name, path] of Object.entries(page.actions)) urls[name] = api + '/' + path;
+		const PT = { version: info.version, csrf: L.env.token, urls, api, jobState, hiddenItems: info.showArgon ? ['fragment'] : ['fragment','argon'] };
+		// LuCI attaches the returned view after render(). Bind only to this mounted view.
+		requestAnimationFrame(() => {
+			if (!root.isConnected) return;
+			common.initialize(PT);
+			jobs.install(PT, ['diag_dns','diag_proxy','diag_e2e','diag_dns_round','dns_observation_start',
+				'dns_observation_results','subscription_attach','update_all_subs']);
+			page.mount(PT);
+		});
+		return root;
 	}
 });
