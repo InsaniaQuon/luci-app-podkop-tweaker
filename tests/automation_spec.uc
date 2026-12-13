@@ -1,0 +1,45 @@
+'use strict';
+const sync = require('pt.sync'), schedule = require('pt.schedule'), bind = require('pt.bindings');
+const config = require('pt.config'), io = require('pt.io'), journal = require('pt.journal');
+const link = 'vless://a@one.test:443#blue', id = 'a-0', k = bind.key(link);
+const raw = "config settings 'settings'\nconfig section 'main'\n option connection_type 'proxy'\n" +
+	` option proxy_config_type 'url'\n option proxy_string '${link}'\n`;
+const sections = config.parse(raw);
+sync.verify(raw, sections, config.parse(raw));
+let rejected = false;
+try { sync.verify(raw, sections, config.parse(replace(raw, 'blue', 'green'))); } catch (e) { rejected = true; }
+assert(rejected);
+const state = { main: [{ subscription_url: 'https://feed.test/', binding_id: id, binding_key: k },
+	{ subscription_url: 'https://stale.test/', proxy_name: 'stale' }] };
+const snap = { disk: { sections }, rows: bind.inventory(sections, state), stored: { state } };
+const before = sync.capture(snap, 'boot', { rules: {} });
+const empty = { boot: 'boot', version: 1, nodes: {}, owners: {}, opaque: {} };
+assert(before.owners.main[k] === id);
+assert(sync.reconcile(state, before, true) === 0);
+assert(sync.reconcile(state, empty, true) === 0);
+assert(sync.reconcile(state, before, true) === 0);
+assert(sync.reconcile(state, { ...empty, boot: 'after' }, false) === 0);
+assert(sync.reconcile(state, before, true) === 0);
+assert(sync.reconcile(state, { ...empty, nodes: { alt: { [k]: 1 } }, owners: { alt: {} } }, false) === 0);
+assert(sync.reconcile(state, before, true) === 0);
+assert(sync.reconcile(state, { ...empty, opaque: { alt: '{}' } }, false) === 0);
+assert(sync.reconcile(state, before, true) === 0);
+assert(sync.reconcile(state, empty, false) === 1 && state.main[0] === null && state.main[1].proxy_name == 'stale');
+assert(sync.wake({ type: 'instance.start', data: { service: 'podkop' } }));
+assert(sync.wake({ type: 'config.change', data: { config: 'podkop' } }));
+assert(!sync.wake({ type: 'config.change', data: { config: 'other' } }));
+const cron = '9 8,12,16,20 * * * /usr/bin/pt-auto-update';
+assert(schedule.line({ auto_update_start: '08:09', auto_update_interval: 4 }) === cron);
+const rest = `# ${cron}\n* * * * * /usr/bin/pt-auto-update --other\n`;
+const jobs = schedule.plan(`${rest}${cron}\n${cron}\n`, cron);
+assert(!jobs.matches && jobs.next === rest + cron + '\n' && schedule.plan(jobs.next, null).next === rest);
+assert(io.read('usr/bin/pt-auto-update', 1024) === schedule.script);
+io.exclusive(bind.path, bind.bytes({ settings: { auto_update_on_restart: true, extra: 99 } }));
+assert(schedule.save({ log_only: '1', log_display_count: '7' }).success);
+assert(schedule.settings().auto_update_on_restart && bind.load().state.settings.extra === 99);
+const first = '01:00 01.01.2026|auto|updated=1|unchanged=0|failed=0';
+const second = first + '|id=' + io.randomID() + '|state=pending|service=pending|skipped=0|outcome=pending';
+const facts = journal.automatic(`${first}\n${second}\n${first}|oops\n`);
+assert(facts.last_auto.legacy && facts.last_auto_pending.state == 'pending');
+assert(!journal.automatic(`${second}\n${first}\n`).last_auto_pending);
+print('PASS: sync seed, reboot, move, ambiguous removal, cron ownership, pending log, log-only save\n');

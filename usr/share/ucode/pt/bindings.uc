@@ -65,6 +65,9 @@ function id(value) {
 
 function validate(state) {
 	assert(type(state) == 'object', 'Invalid subscription state');
+	// luci.jsonc encodes an empty Lua table as [] even for known map fields.
+	for (let name in ['settings','.wrapper_aliases'])
+		if (type(state[name]) == 'array' && !length(state[name])) state[name] = {};
 	if (exists(state, 'version')) assert(type(state.version) == 'int' && state.version > 0);
 	if (exists(state, 'settings')) {
 		const s = state.settings;
@@ -105,6 +108,7 @@ function load() {
 }
 
 function bytes(state) {
+	state.version ??= 1;
 	const raw = io.stringify(validate(state));
 	assert(length(raw) <= cap, 'Subscription state too large');
 	return raw;
@@ -183,4 +187,4 @@ function inventory(sections, state, backups) {
 	return rows;
 }
 
-return { key, url, label, proxy, feed, validate, load, bytes, save, resolve, inventory, list, unique, path, cap };
+return { key, url, label, proxy, feed, validate, load, bytes, save, resolve, inventory, list, unique, path, cap, fields, id };

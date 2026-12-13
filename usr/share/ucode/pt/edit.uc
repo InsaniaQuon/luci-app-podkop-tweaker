@@ -3,7 +3,7 @@ const config = require('pt.config'), io = require('pt.io');
 
 // Locate complete option/list tokens, including continuations and adjacent quoted fragments.
 // Native libuci, not this span scanner, decides the meaning of the candidate.
-function scan(raw) {
+function scan(raw, visit) {
 	const lines = [];
 	let words = [], word = '', start = -1, quote, comment = false;
 	for (let i = 0; i <= length(raw); i++) {
@@ -17,7 +17,10 @@ function scan(raw) {
 			}
 			if (ch == '#') comment = true;
 			if (ch == '\n') {
-				if (length(words)) push(lines, words);
+				if (length(words)) {
+					if (visit) visit(words);
+					else push(lines, words);
+				}
 				words = [];
 				comment = false;
 			}

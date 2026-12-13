@@ -98,4 +98,51 @@ function finish(r, restart) {
 	return r;
 }
 
-return { stamp, merge, blocks, finish, read: () => io.read(path, cap, true) ?? '' };
+function automatic(raw) {
+	const result = {};
+	for (let line in split(raw, '\n')) {
+		const fields = split(rtrim(line, '\r'), '|');
+		if (!(length(fields) in [5,10]) || fields[1] !== 'auto' ||
+			!match(fields[0], /^[0-9]{2}:[0-9]{2} [0-9]{2}\.[0-9]{2}\.[0-9]{4}$/)) continue;
+		const event = { ts: fields[0] };
+		let valid = true;
+		for (let i = 2; i < length(fields); i++) {
+			const pair = split(fields[i], '='), k = pair[0], v = pair[1];
+			if (length(pair) != 2 || exists(event, k) ||
+				(i < 5 ? k !== ['updated','unchanged','failed'][i-2] :
+					!(k in ['id','state','service','skipped','outcome']))) { valid = false; break; }
+			if (k in ['updated','unchanged','failed','skipped']) {
+				if (!match(v, /^[0-9]{1,10}$/)) { valid = false; break; }
+				event[k] = int(v, 10);
+			} else event[k] = v;
+		}
+		if (!valid) continue;
+		if (length(fields) == 5) event.legacy = true;
+		else if (!match(event.id, /^[0-9a-f]{32}$/) || !(event.state in ['pending','finished']) ||
+			!(event.service in ['pending','requested','failed','unknown','not_required']) ||
+			!(event.outcome in ['pending','ok','partial','failed']) ||
+			(event.state == 'pending' ? event.service != 'pending' || event.outcome != 'pending' :
+				event.outcome == 'pending')) continue;
+		if (event.state == 'pending') result.last_auto_pending = event;
+		else { result.last_auto = event; delete result.last_auto_pending; }
+	}
+	return result;
+}
+
+function tail(size) {
+	const st = io.stat(path);
+	if (!st) return {};
+	assert(st.type == 'file');
+	const fd = assert(require('fs').open(path, 'r'));
+	const offset = max(st.size - size, 0);
+	let raw;
+	try {
+		if (fd.seek(offset)) raw = fd.read(size) ?? '';
+	} catch (e) { raw = null; }
+	const error = fd.error();
+	assert(fd.close() && !error && raw != null && length(raw) == st.size - offset);
+	if (offset) raw = index(raw, '\n') < 0 ? '' : substr(raw, index(raw, '\n') + 1);
+	return automatic(raw);
+}
+
+return { stamp, merge, blocks, finish, automatic, tail, read: () => io.read(path, cap, true) ?? '' };

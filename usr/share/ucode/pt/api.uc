@@ -14,6 +14,10 @@ const methods = {
 
 require('pt.config').routes(methods);
 require('pt.subscriptions').routes(methods);
+const schedule = require('pt.schedule');
+methods.settings_read = { run: schedule.settings };
+methods.settings_save = { post: true, run: schedule.save };
+methods.auto_update_status = { run: schedule.status };
 const jobs = require('pt.jobs'), operations = require('pt.operations');
 function register(name, op) {
 	methods[name] = { post: true, run: p => jobs.admit(op.lane, p.job_id, name, p) };
