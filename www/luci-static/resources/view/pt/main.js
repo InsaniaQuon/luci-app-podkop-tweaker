@@ -85,7 +85,7 @@ return view.extend({
 			common.initialize(PT);
 			jobs.install(PT, ['diag_dns','diag_proxy','diag_e2e','diag_dns_round','dns_observation_start',
 				'dns_observation_results','subscription_attach','update_all_subs','check_updates','engine_update','update_start',
-				'argon_theme_update','clear_cache']);
+				'argon_theme_update','clear_cache','apply_update','tweaker_git_update']);
 			page.mount(PT);
 		});
 		return root;

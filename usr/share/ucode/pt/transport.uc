@@ -94,7 +94,7 @@ function handle(http, ctx, methods, args) {
 	if (parsed.error) return reply(http, parsed);
 	let result;
 	try {
-		result = spec.run(parsed.params);
+		result = spec.post ? require('pt.io').writer(() => spec.run(parsed.params)) : spec.run(parsed.params);
 	} catch (e) {
 		result = { status: 500, error: 'Operation failed', details: e.message, unknown: !!spec.post };
 	}

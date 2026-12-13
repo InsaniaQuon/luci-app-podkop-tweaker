@@ -8,6 +8,7 @@ function inspect(params) {
 
 const methods = {
 	app_version: { run: () => info },
+	upload_update: { post:true, field:'archive', limit:2097152, run:p => require('pt.update').preview(p) },
 	inspect_archive: { post: true, field: 'archive', limit: 2097152, run: inspect },
 	inspect_bundle: { post: true, limit: 4194304, run: inspect }
 };

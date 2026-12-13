@@ -51,11 +51,23 @@ function restart(id) {
 	return !!done.success;
 }
 
+function confirm(id, expected, before, instance) {
+	assert(jobs.valid(id) && before && instance && instance !== before && svc.status('web').instance === instance);
+	const result = { id, target:'tweaker', state:'applied', before, instance, command_exit_code:0,
+		expected_version:expected.version, revision:expected.revision, created:time() };
+	io.publish(path,io.stringify(result),io.read(path,limit,true));
+}
+
 function status(id) {
 	const job = record();
 	if (!jobs.valid(id) || job?.id !== id || job.created > time() || time() - job.created > 900)
 		return { error:'No matching web operation', unknown:true };
 	if (job.state != 'applied' || job.command_exit_code !== 0) return job;
+	if (job.target === 'tweaker') {
+		const proof = io.decode(io.read('/etc/podkop-tweaker-v5/update.json',4096,true) ?? '{}');
+		if (io.stat('/etc/podkop-tweaker-v5/pending.json') || proof.id !== id || proof.state !== 'verified')
+			return { ...job, ready:false };
+	}
 	const web = svc.status('web');
 	const restarted = !!web.instance && !!job.before && web.instance !== job.before;
 	if (!restarted) return { ...job, restarted:false, ready:false };
@@ -76,4 +88,4 @@ function flush(p) {
 	});
 }
 
-return { clear, queue, restart, status, flush, holding };
+return { clear, queue, restart, status, flush, holding, confirm };

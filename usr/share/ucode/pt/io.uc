@@ -136,15 +136,16 @@ function identity(pid) {
 	return pid + ':' + start;
 }
 
-const order = ['admit', 'web-update', 'argon-css', 'subscriptions', 'podkop', 'tweaker', 'stubby', 'singbox'];
+const order = ['switch', 'admit', 'web-update', 'argon-css', 'subscriptions', 'podkop', 'tweaker', 'stubby', 'singbox'];
 const held = [];
-function locked(key, fn) {
+function locked(key, fn, sharedSwitch) {
 	const rank = index(order, key);
 	assert(rank >= 0 && (!length(held) || rank > held[length(held)-1]), 'Invalid lock order');
 	const dir = directory('/tmp/pt-v5');
 	const path = dir + '/' + key + '.lock';
-	const guard = assert(fs.open(path, 'a+', 0600));
-	if (!guard.lock('xn')) {
+	// A detached worker/monitor must never inherit its caller's flock.
+	const guard = assert(fs.open(path, 'a+e', 0600));
+	if (!guard.lock(key == 'switch' && sharedSwitch ? 'sn' : 'xn')) {
 		guard.close();
 		die(`Busy: ${key}`);
 	}
@@ -164,5 +165,14 @@ function locked(key, fn) {
 	return result;
 }
 
+// Ordinary writers share this guard. A generation switch needs exclusive
+// access; its crash marker remains an admission barrier across reboots.
+function writer(fn) {
+	return locked('switch',() => {
+		assert(!stat('/etc/podkop-tweaker-v5/pending.json'), 'Installation or recovery in progress');
+		return fn();
+	},true);
+}
+
 return { randomID, stat, read, exclusive, staged, publish, directory, temporary, decode, stringify,
-	quote, exec, identity, locked, sha256 };
+	quote, exec, identity, locked, writer, sha256 };

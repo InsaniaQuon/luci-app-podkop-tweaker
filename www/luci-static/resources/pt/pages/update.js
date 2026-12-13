@@ -61,7 +61,8 @@ function mount(PT) {
     var uploading = false;
     var applying = false;
     var archiveVersion = '';
-    var uploadMaxSize = 256000;
+    var archiveDigest = '';
+    var uploadMaxSize = 2097152;
 
     function setStatus(text, color) {
         resultEl.style.display = '';
@@ -76,6 +77,11 @@ function mount(PT) {
     }
 
     function showResult(data) {
+        if (typeof data.digest !== 'string' || !/^[0-9a-f]{64}$/.test(data.digest) ||
+            data.current_version !== PT.version || !/^5\.\d+\.\d+$/.test(data.archive_version) ||
+            typeof data.can_update !== 'boolean' || data.same_version !== (data.archive_version === PT.version) ||
+            (data.same_version && data.can_update)) return showError('Invalid update preview');
+        archiveDigest = data.digest;
         archiveVersion = data.archive_version;
         resultEl.style.display = '';
         currentVerEl.textContent = 'v' + data.current_version;
@@ -140,7 +146,8 @@ function mount(PT) {
         statusEl.textContent = reinstall ? 'Reinstalling...' : 'Applying update...';
         statusEl.style.color = PT.color('info');
 
-        PT.restartAction({ target: 'tweaker', url: PT.urls.apply, params: reinstall ? 'reinstall=1' : '', status: statusEl,
+        var params = 'digest=' + archiveDigest + '&expected=' + encodeURIComponent(archiveVersion) + (reinstall ? '&reinstall=1' : '');
+        PT.restartAction({ target: 'tweaker', url: PT.urls.apply, params: params, status: statusEl,
             expectedVersion: archiveVersion, onFailure: function(error, uncertain) {
                 if (uncertain) return;
                 applying = false;

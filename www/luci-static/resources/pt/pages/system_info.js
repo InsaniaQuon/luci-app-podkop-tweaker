@@ -552,7 +552,7 @@ function mount(PT) {
         if (btn) btn.disabled = true;
         if (statusEl) { statusEl.textContent = 'Downloading...'; statusEl.style.color = PT.color('info'); }
 
-        var params = 'download_url=' + encodeURIComponent(tweakerDownloadUrl);
+        var params = 'download_url=' + encodeURIComponent(tweakerDownloadUrl) + '&expected=' + encodeURIComponent(tweakerLatest);
         if (isDowngrade) params += '&force=1';
 
         runWebUpdate(PT.urls.tweakerUpdate, params, statusEl, btn, tweakerLatest, 'tweaker');
