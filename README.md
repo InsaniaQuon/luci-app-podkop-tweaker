@@ -1,6 +1,7 @@
 # Podkop Tweaker
 
-LuCI web interface for managing Podkop proxy client on OpenWrt routers.
+LuCI web interface for the Podkop proxy client on OpenWrt. Tweaker 5 uses
+LuCI JavaScript views and ucode.
 
 ## Features
 
@@ -11,7 +12,7 @@ LuCI web interface for managing Podkop proxy client on OpenWrt routers.
 - **Subscriptions** — vless/vmess/ss/trojan subscriptions per proxy slot, manual/cron/WAN updates, scheduler status and journal
 - **Import/Export** — selected-item JSON bundle backups and raw config imports, review before applying and automatic backups
 - **System Information** — component versions, update checks, interactive Podkop update via ttyd and podkop-engine update/rollback/slim-full switch
-- **Local Update / Git Update** — self-update from an archive or GitHub Releases, same-version reinstall and LuCI cache cleanup
+- **Local Update / Git Update** — install a local 5.x archive or check the signed 5.x release channel, reinstall the current version locally and clear LuCI caches
 - **Argon Config** (optional) — global theme typography and app appearance profiles, monospace settings and status colors with live preview
 - **Copy text** — clipboard controls for editors, logs, diagrams, diff previews and complete error details
 
@@ -21,11 +22,15 @@ Everything is developed and verified against one tested stack:
 
 | Component | Tested | Role |
 |---|---|---|
-| OpenWrt | **25.12.6** (apk) | classic LuCI/Lua runtime (`luci-lua-runtime`); 24.10/opkg is not tested |
+| OpenWrt | **25.12.6** (apk) | LuCI, uhttpd, rpcd with `rpcd-mod-ucode`, ucode with `fs`, `uci`, `ubus`, `uloop` and `digest` |
 | Podkop | **0.7.24** | Generates the sing-box configuration. The outbound wrapper supports the generator shipped with `0.7.24-r1` and refuses to modify an unrecognized build. |
-| podkop-engine | **1.14.4-r28** (slim) | Minimum for the base integration. To enable a FinalMask preset, use **1.14.6-r30 or newer** with `dialer.finalmask`. Keep FinalMask off when moving between r29 and r30: the TCP mask order changed. With stock feed `sing-box`, config editing and diagnostics remain available. |
+| podkop-engine | **1.14.7-r31** (slim) | FinalMask requires **1.14.6-r30 or newer** with `dialer.finalmask`. Keep FinalMask off when moving from r29 to r30: the TCP mask order changed. Stock `sing-box` supports config editing and diagnostics. |
 
-Pulled in automatically by Podkop: `curl`, `jq`, `kmod-nft-tproxy`, `ca-bundle`.
+Have Podkop configured first. Podkop and sing-box must point to the same
+generated JSON file. The installer checks LuCI on `http://127.0.0.1`, and
+checks DNS and the local mixed proxy when sing-box is running. It needs
+`curl`, CA certificates, `usign`, `sha256sum`, `gzip`, `timeout` and `dig`.
+Keep the 4.x Lua packages available for migration and recovery.
 
 Optional: `stubby` (Stubby editor, DoT diagnostics and the DNS chain view), `ttyd`
 (interactive Podkop update terminal), `cron` (scheduled subscription updates).
@@ -34,15 +39,24 @@ Only the stack above has been tested. Engine builds older than **1.14.4-r28** ar
 
 ## Installation
 
-Install the release archive on the router (including subscription sync and its boot service):
+**From 4.16.x:** go to **Podkop Tweaker → System Information → Check for
+updates → Update from Git**. After LuCI restarts on **4.17.0**, choose
+**Upgrade to 5**. If the session expires, sign in again in another tab and
+use **Retry verification**. The first supported version is 4.16.0.
+Do not upload a 5.x archive to the 4.x Local Update page.
+
+**New installation or migration via Services → Terminal / SSH:** run this
+single command as root. It checks the launcher and the signed release index,
+installs and verifies the bridge when needed, and starts subscription sync.
 
 ```sh
-tar -xzf luci-app-podkop-tweaker-vX.Y.Z.tar.gz -C / &&
-    /usr/bin/lua /usr/lib/lua/podkop-tweaker/subscription_sync.lua install
+(umask 077; trap '' HUP; d=$(mktemp -d /tmp/pt-launch.XXXXXX) || exit 1; trap 'rm -f "$d/upgrade.uc"; rmdir "$d"' EXIT; curl --disable -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 32768 -o "$d/upgrade.uc" https://raw.githubusercontent.com/InsaniaQuon/luci-app-podkop-tweaker/v4.17.0/tools/upgrade.uc && echo "3ea2ac1d463018c2a1a61eddcd178855535aa7b288cf5801fa25d53f8ccd1ea9  $d/upgrade.uc" | sha256sum -c - && ucode "$d/upgrade.uc")
 ```
 
-No ipk package build required — files are copied as-is. Restart the web interface
-with `/etc/init.d/uhttpd restart` or use the built-in **Clear LuCI Cache** button.
+Wait for `"verified": true`. The installer saves recovery files on the
+router before switching. Repeating the command on 5.x checks the installation.
+For subsequent updates use **System Information** or **Local Update**.
+GitHub's **Latest** release stays on the 4.17.0 bridge during migration.
 
 ## Argon Config (optional)
 

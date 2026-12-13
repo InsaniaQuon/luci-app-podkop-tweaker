@@ -1,4 +1,5 @@
 'use strict';
+import * as fs from 'fs';
 const l = require('pt.legacy'), io = require('pt.io'), a = require('pt.archive');
 const m = require('pt.migrate');
 function reject(fn) {
@@ -18,6 +19,25 @@ assert(m.source() == null);
 io.exclusive('/etc/config/podkop-tweaker','old');
 reject(() => m.source());
 assert(!io.stat('/etc/podkop-tweaker-v5'));
+assert(fs.unlink('/etc/config/podkop-tweaker'));
+const rec = require('pt.recovery'), install = require('pt.install');
+const proof = io.directory(rec.home)+'/migration.json';
+reject(() => m.source());
+function restored(version) {
+	const id = io.randomID(), changes = [install.change(install.indexPath,install.file('manifest',0600))];
+	return { ...rec.snap(rec.home+'/'+id,changes,{version}), id, slot:'migration', state:'restored' };
+}
+const fresh = restored(null);
+for (let ref in [restored('4.17.0'), {...fresh,state:'verified'}, {...fresh,slot:'bridge'},
+	{...fresh,id:io.randomID()}, {...fresh,hash:io.sha256('wrong')}]) {
+	io.exclusive(proof,io.stringify(ref));
+	reject(() => m.source());
+	assert(fs.unlink(proof));
+}
+io.exclusive(proof,io.stringify(fresh));
+assert(m.source() === null);
+io.exclusive('/etc/config/podkop-tweaker','unrecognized');
+reject(() => m.source());
 const tar = io.read('baseline.tar',5242880);
 const files = l.parse(tar,'4.16.0');
 assert(length(files) === 54 && l.identity(files[l.ctrl]) === '4.16.0');

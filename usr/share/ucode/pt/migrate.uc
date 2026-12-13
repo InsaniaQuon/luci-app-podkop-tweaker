@@ -13,6 +13,30 @@ const empty = { type:'absent' };
 const initHash = '81398850e3481bc6c75f10cc2885529d36b49b0c91c32caf57f54467cbc8cbc2';
 const oldSync = 'a98990d8118a3d986332956cdd7b6978c76686ae9892742d186c2a0551e70fd8';
 
+// A failed first install restores files, not their parent directories. Accept
+// that residue only with a checked snapshot of an actually absent generation.
+function restoredFresh() {
+	const dir = io.stat(rec.home);
+	if (!dir) return false;
+	const error = 'Unverified prior installation: ' + rec.home;
+	assert(dir.type === 'directory' && dir.uid === 0 && dir.mode === 0700 && !rec.pending() &&
+		!io.stat(rec.home+'/bridge.json') && !io.stat(rec.home+'/update.json'), error);
+	const proof = rec.read(rec.home+'/migration.json');
+	assert(proof.type === 'file' && proof.mode === 0600 && length(proof.raw) <= 4096, error);
+	const ref = io.decode(proof.raw);
+	assert(ref.state === 'restored' && ref.slot === 'migration' && require('pt.jobs').valid(ref.id) &&
+		ref.dir === rec.home+'/'+ref.id, error);
+	const plan = rec.load(ref);
+	assert(exists(plan.meta,'version') && plan.meta.version === null, error);
+	let absent = false;
+	for (let row in plan.rows) {
+		if (row.observe) continue;
+		if (row.path === install.indexPath) absent = row.before.type === 'absent' && row.after.type === 'file';
+		assert(rec.same(rec.read(row.path),row.before), 'Changed after restore: ' + row.path);
+	}
+	return assert(absent, error);
+}
+
 function source() {
 	const old = io.read('/'+legacy.ctrl,1048576,true);
 	const native = io.stat(install.indexPath), module = io.stat('/usr/share/ucode/pt/version.uc');
@@ -24,13 +48,20 @@ function source() {
 		return prior.data.version;
 	}
 	for (let path in ['/etc/config/podkop-tweaker','/etc/config/podkop-fragment',bind.path,
-		'/usr/lib/lua/pt-subs-lib.lua','/usr/lib/lua/podkop-tweaker','/usr/share/ucode/pt','/'+launcher,
+		'/usr/lib/lua/pt-subs-lib.lua','/usr/lib/lua/podkop-tweaker','/'+launcher,
 		'/'+observer,syncLink,'/usr/share/luci/menu.d/luci-app-podkop-tweaker.json',
-		'/etc/podkop-tweaker.token','/www/luci-static/resources/podkop-tweaker','/www/luci-static/resources/pt',
-		'/www/luci-static/resources/view/pt','/usr/share/rpcd/ucode/podkop-tweaker',
+		'/etc/podkop-tweaker.token','/www/luci-static/resources/podkop-tweaker','/usr/share/rpcd/ucode/podkop-tweaker',
 		'/usr/share/rpcd/acl.d/luci-app-podkop-tweaker.json','/usr/share/rpcd/acl.d/luci-app-podkop-tweaker-v5.json',
-		'/etc/init.d/podkop-fragment','/usr/bin/podkop-fragment-patch.sh',wan,rec.home])
+		'/etc/init.d/podkop-fragment','/usr/bin/podkop-fragment-patch.sh',wan])
 		assert(!io.stat(path),'Unknown installation: ' + path);
+	const retry = restoredFresh(), assets = '/www/luci-static/resources/pt';
+	for (let path in ['/usr/share/ucode/pt','/www/luci-static/resources/view/pt',assets,assets+'/pages']) {
+		const dir = io.stat(path);
+		if (!dir) continue;
+		assert(retry && dir.type === 'directory' && dir.uid === 0 && dir.mode === 0755,'Unknown installation: '+path);
+		for (let name in assert(fs.lsdir(path)))
+			assert(path === assets && name === 'pages','Unexpected file after restore: '+path+'/'+name);
+	}
 	return null;
 }
 
