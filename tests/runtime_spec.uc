@@ -20,8 +20,9 @@ fails(() => io.locked('podkop', () => io.locked('subscriptions', () => true)));
 assert(io.locked('subscriptions', () => io.locked('podkop', () => true)));
 assert(io.temporary('/tmp', dir => { io.exclusive(dir + '/a', 'test'); return true; }));
 const obj = { a: [], b: {}, c: [null, true, false, 1, -3.1], text: 'a \\ \n " ,] \t' };
+assert(io.decode('[1.01,2e01,0.000001]')[1] == 20);
 assert(io.stringify(io.decode(io.stringify(obj))) == io.stringify(obj));
-for (let raw in ['{"a":1,}', '[1, ]', '[01]', '[1.]', '[NaN]', '{/*a*/}', "{'x':1}", '{}\x00'])
+for (let raw in ['{"a":1,}', '[1, ]', '[01]', '[-01]', '[1.]', '[NaN]', '{/*a*/}', "{'x':1}", '{}\x00'])
 	fails(() => io.decode(raw));
 let calls = 0;
 const op = { test: { lane: 'web', timeout: 1, run: data => { calls++; return data; } } };

@@ -13,4 +13,14 @@ const methods = {
 };
 
 require('pt.config').routes(methods);
+require('pt.subscriptions').routes(methods);
+const jobs = require('pt.jobs'), operations = require('pt.operations');
+function register(name, op) {
+	methods[name] = { post: true, run: p => jobs.admit(op.lane, p.job_id, name, p) };
+}
+for (let name, op in operations) register(name, op);
+methods.job_status = { run: p => {
+	assert(exists(operations, p.operation));
+	return jobs.status(operations[p.operation].lane, p.id);
+} };
 return methods;

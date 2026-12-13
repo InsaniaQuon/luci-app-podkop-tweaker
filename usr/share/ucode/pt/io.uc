@@ -48,7 +48,16 @@ function staged(path, raw, fn) {
 	let result, failure;
 	try {
 		assert(read(temp, length(raw)) === raw, 'Staging mismatch');
-		result = fn(temp);
+		let promoted = false;
+		result = fn(temp, (prior, mode) => {
+			assert(!promoted && read(temp, length(raw)) === raw, 'Stage changed before publication');
+			assert(fs.chmod(temp, mode ?? 0600), 'Cannot set permissions');
+			assert(read(path, length(prior), true) === prior, 'Source changed before publication');
+			assert(fs.rename(temp, path), 'Cannot publish file');
+			promoted = true;
+			return true;
+		});
+		if (promoted) return result;
 	} catch (e) { failure = e.message; }
 	if (stat(temp)) assert(fs.unlink(temp), 'Cannot remove private stage');
 	if (failure) die(failure);
@@ -57,12 +66,7 @@ function staged(path, raw, fn) {
 
 function publish(path, raw, prior, mode) {
 	assert(type(raw) == 'string' && (prior == null || type(prior) == 'string'));
-	return staged(path, raw, temp => {
-		assert(fs.chmod(temp, mode ?? 0600), 'Cannot set permissions');
-		assert(read(path, length(prior), true) === prior, 'Source changed before publication');
-		assert(fs.rename(temp, path), 'Cannot publish file');
-		return true;
-	});
+	return staged(path, raw, (temp, commit) => commit(prior, mode));
 }
 
 function directory(path) {
@@ -89,7 +93,7 @@ function decode(raw) {
 	assert(type(raw) == 'string' && length(raw) && index(raw, '\x00') < 0, 'Invalid JSON bytes');
 	const value = json(raw);
 	const tokens = replace(raw, /"([^"\\[:cntrl:]]|\\(["\\\/bfnrt]|u[0-9A-Fa-f]{4}))*"/g, 's');
-	assert(!match(tokens, /,[ \r\n\t]*[]}]|(^|[^0-9])0[0-9]/), 'Invalid JSON separator or number');
+	assert(!match(tokens, /,[ \r\n\t]*[]}]|(^|[: ,\r\n\t]|\[)-?0[0-9]/), 'Invalid JSON separator or number');
 	const rest = replace(tokens, /-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?|null|true|false/g, '');
 	assert(!match(rest, /[^]s,[{}: \t\r\n]/), 'Invalid JSON syntax');
 	return value;
