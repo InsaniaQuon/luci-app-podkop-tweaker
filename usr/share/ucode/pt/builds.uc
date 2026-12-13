@@ -11,8 +11,17 @@ function parts(input) {
 	const m = type(version) == 'string' && match(version, /^([0-9]+)\.([0-9]+)\.([0-9]+)-r([0-9]+)$/);
 	assert(m && length(version) <= 48, 'Expected X.Y.Z-rN');
 	const values = map(slice(m, 1), v => int(v, 10));
+	for (let n in values) assert(n <= 999999, 'Unsupported version');
 	assert(`${values[0]}.${values[1]}.${values[2]}-r${values[3]}` === version, 'Invalid version');
 	return values;
+}
+
+function base(version) {
+	assert(type(version) == 'string');
+	const v = replace(version, /^v/, '');
+	assert(match(v, /^[0-9]+\.[0-9]+\.[0-9]+$/), 'Expected X.Y.Z');
+	parts(v + '-r0');
+	return v;
 }
 
 function compare(a, b) {
@@ -47,4 +56,4 @@ function mask() {
 		'Enabling FinalMask requires podkop-engine 1.14.6-r30 or newer with dialer.finalmask');
 }
 
-return { inspect, binary, parts, compare, mask, tag };
+return { inspect, binary, parts, compare, mask, tag, base };

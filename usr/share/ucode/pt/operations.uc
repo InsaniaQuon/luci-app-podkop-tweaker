@@ -1,6 +1,9 @@
 'use strict';
 // The worker resolves operations from local code only, never from a caller-supplied path.
 return {
+	check_updates: { lane: 'releases', timeout: 210, run: p => require('pt.system').check(p) },
+	engine_update: { lane: 'packages', timeout: 920, run: p => require('pt.engine').apply(p) },
+	update_start: { lane: 'packages', timeout: 65, run: () => require('pt.system').terminal() },
 	diag_dns: { lane: 'diagnostics', timeout: 150, run: () => require('pt.diagnostics').dns() },
 	diag_proxy: { lane: 'diagnostics', timeout: 15, run: () => require('pt.diagnostics').proxy() },
 	diag_e2e: { lane: 'diagnostics', timeout: 25, run: () => require('pt.diagnostics').e2e() },

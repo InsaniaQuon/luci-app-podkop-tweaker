@@ -6,7 +6,7 @@ function valid(url, secure) {
 		!!match(url, secure ? /^https:\/\/[^\/]+/ : /^https?:\/\/[^\/]+/);
 }
 
-function fetch(url, opts) {
+function command(url, opts) {
 	assert(valid(url, opts.secure), 'Invalid HTTP(S) URL');
 	const protocols = opts.secure ? '=https' : '=http,https';
 	const argv = ['/usr/bin/curl','--disable','-sfL','--globoff','--max-redirs','5',
@@ -14,10 +14,30 @@ function fetch(url, opts) {
 		'--proto',protocols,'--proto-redir',protocols,'-A',opts.agent ?? 'PodkopTweaker'];
 	if (opts.proxy) push(argv, '--proxy', opts.proxy, '--noproxy', '');
 	else push(argv, '--noproxy', '*');
-	push(argv, '--', url);
-	const result = io.exec(argv, opts.seconds + 2, opts.limit);
+	return argv;
+}
+
+function fetch(url, opts) {
+	const result = io.exec([...command(url, opts), '--', url], opts.seconds + 2, opts.limit);
 	if (!result.success) return { error: 'Download failed', code: result.code, unknown: result.unknown };
 	return { data: result.output };
+}
+
+// Files are created in a fresh private directory owned by the caller. Keep the
+// large APK out of the interpreter heap and verify again just before use.
+function verify(path, asset) {
+	const st = io.stat(path);
+	assert(st?.type == 'file' && st.size === asset.size && st.nlink == 1, 'Downloaded size mismatch');
+	const result = io.exec(['sha256sum', path], 30, 1024);
+	assert(result.success && trim(result.output) === `${asset.sha256}  ${path}`, 'Downloaded digest mismatch');
+}
+
+function download(path, asset, proxy, seconds) {
+	const opts = { proxy, secure: true, limit: asset.size, seconds: seconds ?? 480 };
+	assert(!io.stat(path), 'Download path already exists');
+	const result = io.exec([...command(asset.url, opts), '--show-error', '-o', path, '--', asset.url], opts.seconds + 2);
+	assert(result.success, `Download failed: ${result.details ?? result.error}`);
+	verify(path, asset);
 }
 
 function mixed(data) {
@@ -43,4 +63,4 @@ function route() {
 	return setting == '1' ? mixed(c.active(podkop).data).url : null;
 }
 
-return { valid, fetch, route, mixed };
+return { valid, fetch, route, mixed, verify, download };

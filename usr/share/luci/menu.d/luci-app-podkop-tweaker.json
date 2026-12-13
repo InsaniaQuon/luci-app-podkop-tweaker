@@ -8,6 +8,9 @@
 	"admin/services/podkop-tweaker/diagnostics": {
 		"action": { "type": "view", "path": "pt/main" }
 	},
+	"admin/services/podkop-tweaker/system-info": {
+		"action": { "type": "view", "path": "pt/main" }
+	},
 	"admin/services/podkop-tweaker/api/*": {
 		"auth": { "methods": [ "cookie:sysauth_https", "cookie:sysauth_http" ] },
 		"action": { "type": "function", "module": "pt.http", "function": "dispatch" }

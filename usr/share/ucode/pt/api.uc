@@ -23,6 +23,7 @@ methods.outbound_policy_repair = { post: true, run: () => require('pt.hook').ins
 methods.outbound_policy_apply = { post: true, run: p => require('pt.outbound').apply(p) };
 methods.stubby_chain_info = { run: () => require('pt.diagnostics').chain() };
 methods.diag_dns_context = { run: () => require('pt.diagnostics').context() };
+methods.system_info = { run: () => require('pt.system').view() };
 const jobs = require('pt.jobs'), operations = require('pt.operations');
 function register(name, op) {
 	methods[name] = { post: true, run: p => jobs.admit(op.lane, p.job_id, name, p) };

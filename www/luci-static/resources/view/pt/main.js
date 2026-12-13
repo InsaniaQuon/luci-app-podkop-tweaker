@@ -12,7 +12,8 @@ const jobState = rpc.declare({
 });
 
 const tabs = {
-	diagnostics: 'Diagnostics'
+	diagnostics: 'Diagnostics',
+	'system-info': 'System Information'
 };
 
 function header(info, base, current) {
@@ -62,7 +63,7 @@ return view.extend({
 			if (!root.isConnected) return;
 			common.initialize(PT);
 			jobs.install(PT, ['diag_dns','diag_proxy','diag_e2e','diag_dns_round','dns_observation_start',
-				'dns_observation_results','subscription_attach','update_all_subs']);
+				'dns_observation_results','subscription_attach','update_all_subs','check_updates','engine_update','update_start']);
 			page.mount(PT);
 		});
 		return root;
