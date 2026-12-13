@@ -96,14 +96,24 @@ function save(ctx, phase) {
 	ctx.raw = raw;
 }
 
+function integratedTheme(plan) {
+	return pkg.theme in plan.steps && builds.parts(plan.release.version)[0] >= 3;
+}
+
 function start(ctx) {
 	config.settled('argon');
 	const live = io.read(path,config.UCI_MAX,true), old = io.read(handoff,config.UCI_MAX,true);
-	assert(old == null || live == null || live === old, 'Conflicting Argon migration backup');
 	if (ctx.raw != null) {
 		assert(old == null || old === ctx.original, 'Argon handoff changed');
+		// After the theme step the handoff can still contain the original,
+		// while the live file already has the verified integrated layout.
+		if (old != null && live != null && live !== old) {
+			assert(integratedTheme(ctx.plan), 'Conflicting Argon migration backup');
+			verify(expected(ctx.original,true),live,true);
+		}
 		return;
 	}
+	assert(old == null || live == null || live === old, 'Conflicting Argon migration backup');
 	ctx.original = live ?? old;
 	snapshot(ctx.original);
 	const bytes = ctx.original ?? '';
@@ -161,7 +171,7 @@ function install(ctx, files) {
 }
 
 function finish(ctx, id) {
-	const plan = ctx.plan, integrated = pkg.theme in plan.steps && builds.parts(plan.release.version)[0] >= 3;
+	const plan = ctx.plan, integrated = integratedTheme(plan);
 	save(ctx,'config');
 	config.settled('argon');
 	assert(io.read(backup,config.UCI_MAX) === (ctx.original ?? ''), 'Saved original changed');

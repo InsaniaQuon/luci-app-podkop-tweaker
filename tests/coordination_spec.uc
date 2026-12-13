@@ -1,0 +1,84 @@
+'use strict';
+import * as fs from 'fs';
+const io = require('pt.io'), jobs = require('pt.jobs'), web = require('pt.web'), svc = require('pt.service');
+const check = loadfile('tests/checks.uc')(), reject = check.reject;
+const root = io.directory('/tmp/pt-v5'), shared = '/var/lock/podkop-fragment.lock';
+const file = '/tmp/live', other = file + '.pt-other';
+io.exclusive(file,'source');
+io.exclusive(other,'foreign');
+reject(() => io.staged(file,'edit',(stage,publish) => {
+	io.publish(stage,'swap','edit');
+	publish('source');
+}), 'Stage changed');
+reject(() => io.staged(file,'next',(stage,publish) => {
+	io.publish(file,'manual','source');
+	publish('source');
+}), 'Source changed');
+assert(io.read(file,16) === 'manual' && io.read(other,16) === 'foreign' && length(fs.glob(file+'.pt-*')) === 1);
+const guard = assert(fs.open(root+'/switch.lock','a+',0600));
+assert(guard.lock('sn'));
+let writes = 0;
+io.writer(() => writes++);
+reject(() => io.locked('switch',() => writes++),'Busy: switch');
+assert(guard.lock('xn'));
+reject(() => io.writer(() => writes++),'Busy: switch');
+assert(guard.close() && writes === 1);
+assert(fs.mkdir(shared,0700));
+reject(() => io.locked('singbox',() => writes++),'Busy: singbox');
+assert(fs.rmdir(shared));
+reject(() => io.locked('singbox',() => die('validator failed')),'validator failed');
+assert(!io.stat(shared) && io.locked('singbox',() => true));
+
+const id = io.randomID(), input = { text:'fixture-only' };
+let launches = 0, runs = 0;
+const submit = key => jobs.admit('web',key,'flush',input,() => { launches++; return false; });
+const ops = { flush:{ lane:'web',timeout:30,run:p => {
+	runs++;
+	assert(p.text === input.text && !io.stat(root+'/request-'+id));
+	return { success:true };
+} } };
+const lost = submit(id);
+assert(!lost.accepted && lost.unknown && jobs.active('web') && !jobs.status('web',id).text);
+assert(io.stat(root+'/request-'+id).mode === 0600);
+assert(submit(id).error && jobs.admit('packages',io.randomID(),'install',{},() => true).error);
+assert(jobs.work('web',id,ops).state === 'completed' && !jobs.work('web',id,ops));
+assert(launches === 1 && runs === 1);
+const next = io.randomID();
+submit(next);
+const state = io.directory('/etc/podkop-tweaker-v5'), pending = state+'/pending.json';
+io.exclusive(pending,'{}');
+const paused = jobs.work('web',next,ops);
+assert(paused.state === 'failed' && paused.result.unknown && runs === 1);
+assert(fs.unlink(pending) && submit(id).error && launches === 2);
+const stale = io.randomID(), record = root+'/job-web.json';
+submit(stale);
+const raw = io.read(record,8192);
+io.publish(record,io.stringify({ ...io.decode(raw),created:time()-60 }),raw);
+assert(jobs.status('web',stale).state === 'start_unconfirmed' && !jobs.work('web',stale,ops));
+const failed = io.randomID();
+submit(failed);
+assert(!io.stat(root+'/request-'+stale));
+ops.flush.run = () => ({ large:check.bytes(1048576) });
+assert(jobs.work('web',failed,ops).result.unknown && !jobs.active('web'));
+reject(() => jobs.admit('web',io.randomID(),'flush',{large:check.bytes(1048576)},() => true),'input too large');
+assert(!length(fs.glob(root+'/request-*')));
+
+// A restart result is ID- and generation-scoped, even on an equal-version reinstall.
+const version = require('pt.version'), proof = state+'/update.json', restart = root+'/restart.json';
+const job = {id,created:time(),target:'tweaker',expected_version:version.version,revision:version.revision,
+	before:'42:100',state:'applied',command_exit_code:0};
+io.exclusive(restart,io.stringify(job));
+svc.status = () => ({instance:'42:101'});
+assert(web.status(io.randomID()).unknown && web.status(id).ready === false);
+io.exclusive(proof,io.stringify({id:next,state:'verified'}));
+assert(web.status(id).ready === false);
+io.publish(proof,io.stringify({id,state:'verified'}),io.read(proof,4096));
+io.exclusive(pending,'{}');
+assert(web.status(id).ready === false && fs.unlink(pending));
+svc.status = () => ({instance:job.before});
+assert(web.status(id).restarted === false);
+for (let created in [time()-901,time()+60]) {
+	io.publish(restart,io.stringify({...job,created}),io.read(restart,8192));
+	assert(web.status(id).unknown);
+}
+print('PASS: staged conflicts, shared/exclusive barriers, lost job ACK, expiry, replay and restart evidence\n');

@@ -10,51 +10,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-26.04
-    outputs:
-      digest: ${{ steps.gate.outputs.digest }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          # Includes the immutable classic source fixture, even after tag retention.
-          fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Prepare isolated OpenWrt tests
-        run: |
-          source /etc/os-release
-          [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y bubblewrap
-          fi
-      - name: Check release, migration, native modules, views and offline signature
-        id: gate
-        run: |
-          tag="$GITHUB_REF_NAME"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" == branch ]]; then
-            tag="$(/usr/bin/python3 -B tools/roundtrip.py --tag)"
-          fi
-          /usr/bin/python3 -B tools/ci.py --scratch .test_tmp --output .test_tmp/verified --tag "$tag" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: verified-release-archive
-          archive: true
-          path: .test_tmp/verified/*
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: verified-release-archive
-          path: .test_tmp/roundtrip
-          digest-mismatch: error
-      - name: Check exact artifact inventory and bytes
-        env:
-          DIGEST: ${{ steps.gate.outputs.digest }}
-        run: /usr/bin/python3 -B tools/roundtrip.py .test_tmp/roundtrip --expect "$DIGEST"
+    uses: ./.github/workflows/native-test.yml
 
   release:
     needs: test

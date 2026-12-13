@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v1.0.0 | Release gate using a stock OpenWrt rootfs, no APK feed or local builder."""
+"""v1.1.0 | Release gate using a stock OpenWrt rootfs, no APK feed or local builder."""
 import argparse
 import gzip
 import hashlib
@@ -104,10 +104,12 @@ def exercise(work, guest):
             sp.run([node, "--check", file], check=True, timeout=10)
         elif file.read_bytes().startswith(b"#!/bin/sh"):
             sp.run(["/bin/sh", "-n", file], check=True)
-    for spec in sorted((work / "tests").glob("*_spec.uc")) + [work / "tests/signed.uc"]:
+    tests = work / "tests"
+    for spec in sorted(tests.glob("*_spec.uc")) + [tests / "commands.uc", tests / "signed.uc"]:
         sp.run([*uc, spec.relative_to(work)], check=True, timeout=100)
-    for spec in sorted((work / "tests").glob("*_spec.mjs")):
-        sp.run([node, spec], cwd=work, check=True, timeout=35)
+    for spec in sorted(tests.glob("*_spec.mjs")):
+        sp.run([node, "--permission", "--allow-fs-read=tests", "--allow-fs-read=www", spec],
+               env={}, cwd=work, check=True, timeout=35)
 
 
 def gate(args, tmp):

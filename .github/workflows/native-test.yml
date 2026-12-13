@@ -1,0 +1,66 @@
+name: Native tests
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: Native branch for a manual run from the frozen bridge
+        type: string
+        default: ''
+    outputs:
+      digest:
+        description: SHA256 of the verified release set
+        value: ${{ jobs.verify.outputs.digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    outputs:
+      digest: ${{ steps.gate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A release always tests its triggering commit, including the 4.16.0 ancestor.
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Prepare isolated OpenWrt tests
+        run: |
+          source /etc/os-release
+          [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+      - name: Check release, migration, native modules, views and offline signature
+        id: gate
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" == branch ]]; then
+            tag="$(/usr/bin/python3 -B tools/roundtrip.py --tag)"
+          fi
+          /usr/bin/python3 -B tools/ci.py --scratch .test_tmp --output .test_tmp/verified --tag "$tag" --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: verified-release-archive
+          archive: true
+          path: .test_tmp/verified/*
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: verified-release-archive
+          path: .test_tmp/roundtrip
+          digest-mismatch: error
+      - name: Check exact artifact inventory and bytes
+        env:
+          DIGEST: ${{ steps.gate.outputs.digest }}
+        run: /usr/bin/python3 -B tools/roundtrip.py .test_tmp/roundtrip --expect "$DIGEST"
