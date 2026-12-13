@@ -1,0 +1,38 @@
+'use strict';
+import * as fs from 'fs';
+const io = require('pt.io'), jobs = require('pt.jobs');
+function fails(fn) {
+	let caught = false;
+	try { fn(); } catch (e) { caught = true; }
+	assert(caught, 'Expected rejection');
+}
+const files = '/tmp/config';
+io.publish(files, 'abc', null);
+assert(io.read(files, 3) === 'abc' && fs.stat(files).mode == 0600);
+fails(() => io.read(files, 2));
+fails(() => io.publish(files, 'new', 'old'));
+assert(io.read(files, 3) === 'abc');
+io.publish(files, 'new', 'abc', 0644);
+assert(fs.stat(files).mode == 0644 && io.read(files, 3) == 'new');
+assert(fs.symlink(files, '/tmp/link'));
+fails(() => io.publish('/tmp/link', 'bad', 'new'));
+fails(() => io.locked('podkop', () => io.locked('subscriptions', () => true)));
+assert(io.locked('subscriptions', () => io.locked('podkop', () => true)));
+assert(io.temporary('/tmp', dir => { io.exclusive(dir + '/a', 'test'); return true; }));
+const obj = { a: [], b: {}, c: [null, true, false, 1, -3.1], text: 'a \\ \n " ,] \t' };
+assert(io.stringify(io.decode(io.stringify(obj))) == io.stringify(obj));
+for (let raw in ['{"a":1,}', '[1, ]', '[01]', '[1.]', '[NaN]', '{/*a*/}', "{'x':1}", '{}\x00'])
+	fails(() => io.decode(raw));
+let calls = 0;
+const op = { test: { lane: 'web', timeout: 1, run: data => { calls++; return data; } } };
+const id = io.randomID();
+assert(jobs.admit('web', id, 'test', obj, () => true).accepted);
+assert(jobs.admit('web', io.randomID(), 'test', obj, () => true).error);
+assert(jobs.work('web', id, op));
+assert(!jobs.work('web', id, op) && calls == 1);
+assert(jobs.admit('web', id, 'test', obj, () => true).error);
+assert(jobs.status('web', id).state == 'completed');
+assert(jobs.status('web', io.randomID()).unknown);
+assert(jobs.observe({ state: 'queued', created: time()-60 }).state == 'start_unconfirmed');
+assert(jobs.observe({ state: 'running', pid: 1, instance: '1:other' }).state == 'interrupted');
+print('PASS: staging, guards, strict JSON, job claim and interruption\n');
