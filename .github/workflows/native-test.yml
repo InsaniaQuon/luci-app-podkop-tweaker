@@ -8,9 +8,12 @@ on:
         type: string
         default: ''
     outputs:
+      artifact_id:
+        description: ID of the artifact checked by the round-trip job
+        value: ${{ jobs.roundtrip.outputs.artifact_id }}
       digest:
         description: SHA256 of the verified release set
-        value: ${{ jobs.verify.outputs.digest }}
+        value: ${{ jobs.roundtrip.outputs.digest }}
 
 permissions:
   contents: read
@@ -19,9 +22,12 @@ jobs:
   verify:
     runs-on: ubuntu-26.04
     outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.gate.outputs.digest }}
     steps:
       - uses: actions/checkout@v6
+        id: checkout
         with:
           # A release always tests its triggering commit, including the 4.16.0 ancestor.
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source || github.sha }}
@@ -48,19 +54,43 @@ jobs:
           fi
           /usr/bin/python3 -B tools/ci.py --scratch .test_tmp --output .test_tmp/verified --tag "$tag" --github-output "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7.0.2
+        id: upload
         with:
           name: verified-release-archive
+          # v8 filters same-name uploads by highest ID, even for ID lookups.
+          overwrite: ${{ github.run_attempt > 1 }}
           archive: true
           path: .test_tmp/verified/*
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+
+  # A failed download can be retried without rebuilding or uploading again.
+  roundtrip:
+    needs: verify
+    runs-on: ubuntu-26.04
+    outputs:
+      artifact_id: ${{ needs.verify.outputs.artifact_id }}
+      digest: ${{ needs.verify.outputs.digest }}
+    env:
+      SOURCE_SHA: ${{ needs.verify.outputs.commit }}
+      ARTIFACT_ID: ${{ needs.verify.outputs.artifact_id }}
+    steps:
+      - name: Require the tested commit and a single artifact ID
+        run: |
+          source /etc/os-release
+          [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: verified-release-archive
+          artifact-ids: ${{ env.ARTIFACT_ID }}
           path: .test_tmp/roundtrip
           digest-mismatch: error
       - name: Check exact artifact inventory and bytes
         env:
-          DIGEST: ${{ steps.gate.outputs.digest }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
         run: /usr/bin/python3 -B tools/roundtrip.py .test_tmp/roundtrip --expect "$DIGEST"

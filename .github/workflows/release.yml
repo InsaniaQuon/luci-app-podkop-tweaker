@@ -18,19 +18,24 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+    env:
+      ARTIFACT_ID: ${{ needs.test.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@v6
+      - name: Check the release tag and artifact ID
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_REF_NAME" == "$(/usr/bin/python3 -B tools/roundtrip.py --tag)" ]]
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: verified-release-archive
+          artifact-ids: ${{ env.ARTIFACT_ID }}
           path: .test_tmp/publish
           digest-mismatch: error
-      - name: Verify the tag, artifact and active classic bridge
+      - name: Verify the artifact and active classic bridge
         env:
           DIGEST: ${{ needs.test.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [[ "$GITHUB_REF_NAME" == "$(/usr/bin/python3 -B tools/roundtrip.py --tag)" ]]
           /usr/bin/python3 -B tools/roundtrip.py .test_tmp/publish --expect "$DIGEST"
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == v4.17.0 ]]
       - name: Publish only the four verified files, leaving latest on 4.17.0
