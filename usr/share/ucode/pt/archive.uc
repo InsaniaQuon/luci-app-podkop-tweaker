@@ -12,7 +12,7 @@ const required = [defaults, ...executables, versionPath,
 	...map(['config','stubby','singbox','diagnostics','subscriptions','argon','import_export','system_info','update','about'],
 		page => `www/luci-static/resources/pt/pages/${page}.js`),
 	...map(['http','api','io','automation','worker','restart','web','generator','archive','update','install','recovery',
-		'guard','schema','bootstrap','legacy','migrate'],
+		'guard','schema','bootstrap','legacy','migrate','channel'],
 		name => `usr/share/ucode/pt/${name}.uc`)];
 
 function allowed(path) {

@@ -46,7 +46,8 @@ function obtain(p,git) {
 	// optimistic concurrency check, never the download authority.
 	const net = require('pt.net'), proxy = net.route();
 	const desc = asset(require('pt.channel').release(proxy));
-	assert(desc.url === p.download_url && desc.version === p.expected, 'Release changed; repeat check');
+	assert(desc.url === p.download_url && desc.version === p.expected && desc.sha256 === p.digest,
+		'Release changed; repeat check');
 	policy(desc.version,true,p);
 	return io.temporary('/tmp',dir => {
 		const file = dir+'/update.gz';

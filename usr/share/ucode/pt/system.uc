@@ -37,8 +37,8 @@ function discover(source, key, proxy) {
 	if (source === 'engine') return engine.discover(key, proxy);
 	if (source === 'theme') return pkg.themeRelease(pkg.github(pkg.argon, null, proxy));
 	if (source === 'podkop') return { version: builds.base(pkg.github(pkg.podkop, null, proxy).tag_name) };
-	// Never infer a native release from the 4.x releases/latest endpoint.
-	return { error: 'Signed Tweaker channel is not configured' };
+	assert(source === 'tweaker');
+	return require('pt.channel').release(proxy);
 }
 
 function enabled(source, key) {
@@ -113,8 +113,10 @@ function view() {
 				result.argon_theme_update_available = available;
 				result.argon_theme_latest = data.version;
 			} else {
-				result.tweaker_latest = builds.base(data.version);
+				require('pt.update').asset(data);
+				result.tweaker_latest = data.version;
 				result.tweaker_download_url = data.url;
+				result.tweaker_sha256 = data.sha256;
 				available = builds.compare(data.version + '-r0', info.version + '-r0') > 0;
 			}
 			result.checks[source] = { update_available: available };

@@ -117,6 +117,7 @@ function mount(PT) {
 
     var tweakerLatest = null;
     var tweakerDownloadUrl = '';
+    var tweakerDigest = '';
     var lastData = null;
     var webPending = false;
     var webGeneration = 0;
@@ -237,7 +238,8 @@ function mount(PT) {
         var ver = data.tweaker_version || 'unknown';
         var latest = data.tweaker_latest || null;
         tweakerLatest = latest;
-        tweakerDownloadUrl = data.tweaker_download_url || '';
+        tweakerDigest = data.tweaker_sha256 || '';
+        tweakerDownloadUrl = /^[0-9a-f]{64}$/.test(tweakerDigest) ? (data.tweaker_download_url || '') : '';
 
         if (!latest) {
             cell.textContent = 'v' + ver;
@@ -552,7 +554,8 @@ function mount(PT) {
         if (btn) btn.disabled = true;
         if (statusEl) { statusEl.textContent = 'Downloading...'; statusEl.style.color = PT.color('info'); }
 
-        var params = 'download_url=' + encodeURIComponent(tweakerDownloadUrl) + '&expected=' + encodeURIComponent(tweakerLatest);
+        var params = 'download_url=' + encodeURIComponent(tweakerDownloadUrl) + '&expected=' + encodeURIComponent(tweakerLatest) +
+            '&digest=' + tweakerDigest;
         if (isDowngrade) params += '&force=1';
 
         runWebUpdate(PT.urls.tweakerUpdate, params, statusEl, btn, tweakerLatest, 'tweaker');
