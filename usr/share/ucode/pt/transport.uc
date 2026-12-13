@@ -11,7 +11,7 @@ function receive(http, token, spec) {
 	if (bytes > (spec.limit ? spec.limit + 8192 : 102400))
 		return { status: 413, error: 'Request too large' };
 	if (spec.limit ? !match(mime, /^multipart\/form-data;\s*boundary=/i) :
-	    !match(mime, /^application\/x-www-form-urlencoded(?:;|$)/i))
+	    !match(mime, /^application\/x-www-form-urlencoded(;|$)/i))
 		return { status: 415, error: 'Unexpected content type' };
 	const name = spec.field || 'content_file';
 	const input = http.input;
@@ -96,7 +96,7 @@ function handle(http, ctx, methods, args) {
 	try {
 		result = spec.run(parsed.params);
 	} catch (e) {
-		result = { status: 500, error: 'Operation failed', unknown: !!spec.post };
+		result = { status: 500, error: 'Operation failed', details: e.message, unknown: !!spec.post };
 	}
 	reply(http, result);
 }
