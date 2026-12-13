@@ -1,14 +1,10 @@
 'use strict';
 import { urldecode } from 'luci.http';
-const io = require('pt.io'), net = require('pt.net');
+const io = require('pt.io'), schema = require('pt.schema');
+const url = schema.url, id = schema.id, validate = schema.subscriptions;
 const fields = { url: 'proxy_string', urltest: 'urltest_proxy_links', selector: 'selector_proxy_links' };
 const path = '/etc/config/podkop-tweaker-subs.json';
 const cap = 1048576;
-
-function url(link) {
-	return type(link) == 'string' && length(link) <= 16384 && !match(link, /[[:cntrl:]]/) &&
-		!!match(link, /^[a-zA-Z0-9]+:\/\/.+/);
-}
 
 // The credential + host + port identify a VLESS endpoint across transport changes.
 // For other protocols only a label change preserves the key.
@@ -57,49 +53,6 @@ function feed(raw) {
 	}
 	assert(length(rows), 'No proxy links found');
 	return rows;
-}
-
-function id(value) {
-	return type(value) == 'string' && length(value) <= 40 && match(value, /^[0-9a-f]+-[0-9]+$/);
-}
-
-function validate(state) {
-	assert(type(state) == 'object', 'Invalid subscription state');
-	// luci.jsonc encodes an empty Lua table as [] even for known map fields.
-	for (let name in ['settings','.wrapper_aliases'])
-		if (type(state[name]) == 'array' && !length(state[name])) state[name] = {};
-	if (exists(state, 'version')) assert(type(state.version) == 'int' && state.version > 0);
-	if (exists(state, 'settings')) {
-		const s = state.settings;
-		assert(type(s) == 'object');
-		if (exists(s, 'auto_update_start')) assert(type(s.auto_update_start) == 'string');
-		if (exists(s, 'auto_update_on_restart')) assert(type(s.auto_update_on_restart) == 'bool');
-		if (exists(s, 'auto_update_interval'))
-			assert(type(s.auto_update_interval) == 'int' && s.auto_update_interval >= 0 && s.auto_update_interval <= 24);
-		if (exists(s, 'log_display_count'))
-			assert(type(s.log_display_count) == 'int' && s.log_display_count > 0 && s.log_display_count <= 25);
-	}
-	if (exists(state, '.wrapper_aliases')) {
-		assert(type(state['.wrapper_aliases']) == 'object');
-		for (let k, v in state['.wrapper_aliases']) assert(match(k, /^[a-zA-Z0-9_-]+:.+$/) && length(k) <= 512 && id(v));
-	}
-	for (let section, slots in state) {
-		if (type(slots) != 'array') continue;
-		const seen = {};
-		assert(length(slots) <= 1000);
-		for (let slot in slots) {
-			if (slot === false || slot == null) continue;
-			assert(type(slot) == 'object', 'Invalid subscription slot');
-			if (exists(slot, 'subscription_url')) assert(slot.subscription_url === '' || net.valid(slot.subscription_url));
-			if (exists(slot, 'proxy_name')) assert(type(slot.proxy_name) == 'string' && length(slot.proxy_name) <= 1024);
-			if (exists(slot, 'last_updated')) assert(type(slot.last_updated) == 'string');
-			if (exists(slot, 'binding_id') || exists(slot, 'binding_key')) {
-				assert(id(slot.binding_id) && !seen[slot.binding_id] && url(slot.binding_key), 'Invalid subscription binding');
-				seen[slot.binding_id] = true;
-			}
-		}
-	}
-	return state;
 }
 
 function load() {

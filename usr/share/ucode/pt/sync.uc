@@ -88,30 +88,9 @@ function capture(snap, boot, policy) {
 	return data;
 }
 
-function validate(old) {
-	// Accept only the empty-array representation of the old Lua maps.
-	for (let field in ['nodes','owners','opaque']) {
-		if (type(old[field]) == 'array' && !length(old[field])) old[field] = {};
-		if (field != 'opaque')
-			for (let name, entry in old[field])
-				if (type(entry) == 'array' && !length(entry)) old[field][name] = {};
-	}
-	assert(old?.version === 1 && type(old.boot) == 'string' && type(old.nodes) == 'object' &&
-		type(old.owners) == 'object' && type(old.opaque) == 'object', 'Invalid sync inventory');
-	for (let name, text in old.opaque) assert(type(text) == 'string');
-	for (let name, nodes in old.nodes) {
-		assert(match(name, /^[a-zA-Z0-9_-]+$/) && type(nodes) == 'object' && type(old.owners[name]) == 'object');
-		for (let node, count in nodes) assert(bind.url(node) && type(count) == 'int' && count > 0);
-	}
-	for (let name, owners in old.owners) {
-		assert(old.nodes[name] && type(owners) == 'object');
-		for (let node, id in owners) assert(old.nodes[name][node] === 1 && bind.id(id));
-	}
-}
-
 function reconcile(state, now, seed) {
 	const old = state[key];
-	if (old != null) validate(old);
+	if (old != null) require('pt.schema').inventory(old);
 	state[key] = now;
 	if (seed || !old || old.boot !== now.boot) return 0;
 	const present = {};
@@ -132,14 +111,14 @@ function reconcile(state, now, seed) {
 	return removed;
 }
 
-function inspect(seed) {
+function inspect(seed, initialPolicy) {
 	assert(settled(), 'Pending LuCI apply');
 	const snap = subs.snapshot();
 	const live = cursor('/etc/config', '/tmp/.uci', '').get_all('podkop');
 	verify(snap.disk.raw, snap.disk.sections, live);
 	const boot = trim(fs.readfile('/proc/sys/kernel/random/boot_id', 64));
 	assert(match(boot, /^[a-f0-9-]{36}$/));
-	const now = capture(snap, boot, subs.policy());
+	const now = capture(snap, boot, initialPolicy ?? subs.policy());
 	const removed = reconcile(snap.stored.state, now, seed);
 	return { snap, removed };
 }

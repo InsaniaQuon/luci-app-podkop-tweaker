@@ -19,8 +19,12 @@ else if (action == 'install') {
 		sync.enable();
 	});
 } else if (action == 'install-seed') {
-	assert(require('pt.recovery').pending()?.id === ARGV[1] && ARGV[1]);
-	sync.run(true);
+	const ref = require('pt.recovery').pending();
+	assert(ref?.id === ARGV[1] && ARGV[1] && ref.phase === 'writing');
+	// The installer has already published the exact planned state. This new
+	// generation may verify it, but must never introduce an untracked write.
+	const stored = sync.inspect(true).snap.stored;
+	assert(require('pt.bindings').bytes(stored.state) === stored.raw, 'Seed no longer matches Podkop');
 } else if (action in ['seed','reconcile']) {
 	try { require('pt.io').writer(() => sync.run(action == 'seed')); } catch (e) { exit(75); }
 } else die('Unknown automation command');

@@ -10,8 +10,21 @@ function file(raw,mode) {
 	return { type:'file', raw, mode, hash:io.sha256(raw) };
 }
 
-function change(path,after,shared) {
-	return { path, before:recovery.facts(recovery.read(path)), after, shared:!!shared };
+function change(path,after) {
+	return { path, before:recovery.facts(recovery.read(path)), after };
+}
+
+// Pin both legal states before arming recovery. A competing edit must never
+// be mistaken for an installer write, even on the first listener startup.
+function seed(fresh) {
+	const result = require('pt.sync').inspect(true, fresh ? { rules:{} } : null);
+	assert(result.removed === 0, 'Seed attempted to remove subscriptions');
+	const stored = result.snap.stored, before = recovery.read(subs);
+	assert((before.raw ?? null) === stored.raw, 'Subscription state changed during inspection');
+	const raw = require('pt.bindings').bytes(stored.state);
+	const row = { path:subs, before:recovery.facts(before), observe:raw === stored.raw,
+		after:raw === stored.raw ? before : file(raw,0600) };
+	return { row, state:stored.state };
 }
 
 function installed(root) {
@@ -31,7 +44,7 @@ function check(root, prior) {
 
 // The old manifest only establishes ownership of matching code. A default is
 // never a deletion target, and new paths must be unoccupied.
-function plan(root, prior, next) {
+function plan(root, prior, next, legacy) {
 	const changes = [], counts = { add:0, replace:0, remove:0, preserve:0 };
 	if (prior) check(root,prior);
 	for (let path, row in next.entries) {
@@ -43,10 +56,11 @@ function plan(root, prior, next) {
 			continue;
 		}
 		const old = prior?.entries[path];
-		if (old) assert(before.hash === old.sha256 && before.mode === old.mode, 'Source changed: ' + path);
+		if (legacy?.[path]) assert(!prior && recovery.same(before,legacy[path]), 'Legacy source changed: ' + path);
+		else if (old) assert(before.hash === old.sha256 && before.mode === old.mode, 'Source changed: ' + path);
 		else assert(before.type === 'absent', 'Unowned file at destination: ' + path);
 		if (recovery.same(before,after)) continue;
-		if (old) counts.replace++;
+		if (old || legacy?.[path]) counts.replace++;
 		else counts.add++;
 		push(changes,action);
 	}
@@ -108,11 +122,15 @@ function probe(endpoint, group) {
 	return result;
 }
 
-function live(info) {
-	const answer = probe('app_version','luci-app-podkop-tweaker-v5');
+function rpcReady(info) {
 	const bus = assert(connect(null,3)), rpc = bus.call('luci.podkopTweaker','identity',{});
 	bus.disconnect();
-	for (let value in [answer,rpc]) assert(value?.version === info.version && value.revision === info.revision,
+	return rpc?.version === info.version && rpc.revision === info.revision;
+}
+
+function live(info) {
+	const answer = probe('app_version','luci-app-podkop-tweaker-v5');
+	assert(answer?.version === info.version && answer.revision === info.revision && rpcReady(info),
 		'Live version or asset revision mismatch');
 }
 
@@ -168,15 +186,14 @@ function run(next,id) {
 		space('/tmp',16384);
 		const before = assert(service.status('web').instance), old = assert(service.status('sync').instance);
 		live(info);
-		const state = recovery.read(subs);
-		push(update.changes,change(subs,state,true));
+		push(update.changes,seed(false).row);
 		const ref = recovery.arm(update.changes,{ sync:true, before, version:info.version },'update',id);
 		try {
+			recovery.block(ref);
 			assert(service.command('web','stop').success && service.command('sync','stop').success, 'Cannot drain LuCI and listener');
 			assert(service.status('web').running === false && service.status('sync').running === false, 'Services still running');
-			recovery.block(ref);
+			recovery.writing(ref);
 			write(update.changes);
-			recovery.release(ref);
 			check('',installed(''));
 			assert(io.exec(['/usr/bin/ucode','/usr/share/ucode/pt/automation.uc','install-seed',id],30).success, 'Cannot seed subscription listener');
 			listener(old);
@@ -192,4 +209,4 @@ function run(next,id) {
 	});
 }
 
-return { indexPath, file, change, installed, check, plan, write, space, probe, live, wait, start, listener, idle, run };
+return { indexPath, file, change, seed, installed, check, plan, write, space, probe, live, rpcReady, wait, start, listener, idle, run };

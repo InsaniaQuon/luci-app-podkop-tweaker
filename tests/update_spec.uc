@@ -75,4 +75,63 @@ recovery.restore(empty);
 assert(!io.stat(index) && io.read(path,1024) === custom);
 assert(fs.symlink('/tmp',root+'/usr/share/ucode/pt/redirect'));
 reject(() => recovery.read(root+'/usr/share/ucode/pt/redirect/out'));
+// A competing legacy owner cannot be cleared by a partial switch.
+const id = io.randomID(), barrier = '/var/lock/podkop-tweaker-web-update.lock';
+io.directory(recovery.home);
+const ref = {id, attempt:io.randomID(),dir:recovery.home+'/'+id,slot:'bridge',phase:'preparing',hash:io.sha256('snap')};
+io.exclusive(recovery.active,io.stringify(ref));
+assert(fs.mkdir(barrier,0700));
+reject(() => recovery.block(ref));
+assert(recovery.pending().phase === 'preparing');
+reject(() => io.writer(() => true));
+assert(io.read('/var/lock/podkop-fragment.lock/pt-switch',64) === ref.attempt);
+recovery.release({ ...ref, attempt:io.randomID() });
+assert(io.read('/var/lock/podkop-fragment.lock/pt-switch',64) === ref.attempt);
+recovery.release(ref);
+assert(!io.stat('/var/lock/podkop-fragment.lock') && fs.rmdir(barrier));
+assert(recovery.pending().phase === 'preparing');
+recovery.guard(false,io.randomID());
+assert(recovery.pending().attempt === ref.attempt);
+// A provider can change an observed config during a switch. Restore the code
+// without writing that file, but reject an unrelated edit of a changed path.
+const reference = { ...install.change(path,recovery.read(path)), observe:true };
+const change = install.change(root+'/code',install.file('new',0644));
+const checkpoint = recovery.snap('/tmp/observed',[reference,change],{});
+install.write([change]);
+io.publish(path,'provider update',custom);
+io.publish(change.path,'manual edit','new',0644);
+reject(() => recovery.restore(checkpoint));
+assert(io.read(change.path,1024) === 'manual edit');
+io.publish(change.path,'new','manual edit',0644);
+recovery.restore(checkpoint);
+assert(!io.stat(change.path) && io.read(path,1024) === 'provider update');
+// A subscription seed belongs to the in-progress switch. After confirmation,
+// an explicit offline rewind must retain newer subscriber data and aliases.
+const subs = '/etc/config/podkop-tweaker-subs.json';
+const seed = '{"version":1,"settings":{}}', current = io.stringify({version:1,settings:{log_display_count:7},
+	'.wrapper_aliases':{'main:old':'fa-1'},main:[null,{binding_id:'fa-1',binding_key:'vless://a@one.test:443'}]});
+io.exclusive(subs,'{"version":1}');
+const seeded = install.change(subs,install.file(seed,0600));
+const prior = recovery.snap('/tmp/seeded',[seeded,change],{version:'4.17.0'});
+install.write([seeded,change]);
+assert(!recovery.retainedState(prior));
+io.publish(subs,current,seed);
+reject(() => recovery.restore(prior));
+const rewind = { ...prior, kept:recovery.retainedState(prior) };
+for (let raw in ['broken','{"version":2}','{"version":1,"main":[{"binding_id":"ab-0"}]}',
+	'{"version":1,"settings":{"auto_update_interval":5}}','{"version":1,".sync_inventory":{"version":1}}',
+	'{"version":1,".wrapper_aliases":{"main:old":1}}']) {
+	io.publish(subs,raw,current);
+	reject(() => recovery.retainedState(prior));
+	reject(() => recovery.restore(rewind));
+	assert(io.read(change.path,16) === 'new');
+	io.publish(subs,current,raw);
+}
+recovery.restore(rewind);
+assert(!io.stat(change.path) && io.read(subs,1024) === current);
+const work = '/tmp/pt-v5/job-web.json';
+io.exclusive(work,io.stringify({ lane:'web',state:'queued',created:time() }));
+reject(() => recovery.idle());
+assert(fs.unlink(work));
+recovery.idle();
 print('PASS: native archive, manifest ownership, Local/Git direction, interrupted switch, conflict and offline rollback\n');

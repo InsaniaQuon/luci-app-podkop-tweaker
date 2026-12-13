@@ -18,6 +18,9 @@ function read(path, maxBytes, optional) {
 	const st = stat(path);
 	if (!st && optional) return null;
 	assert(st?.type == 'file' && st.size <= maxBytes, 'Invalid or missing file: ' + path);
+	// fs.error() and file.error() share the same sticky error slot. A handled
+	// EEXIST (for example a busy switch barrier) is not this read's error.
+	fs.error();
 	const fd = assert(fs.open(path, 'r'), 'Cannot open ' + path);
 	let raw, failure;
 	try {
@@ -30,6 +33,7 @@ function read(path, maxBytes, optional) {
 }
 
 function exclusive(path, raw, mode) {
+	fs.error();
 	const fd = assert(fs.open(path, 'wx', 0600), 'Cannot create private file');
 	let ok = false;
 	try {
@@ -112,6 +116,7 @@ function quote(s) {
 function exec(args, seconds, cap) {
 	assert(type(args) == 'array' && length(args) && type(seconds) == 'int' && seconds > 0);
 	const limit = cap ?? 65536;
+	fs.error();
 	const pipe = fs.popen(`exec timeout ${seconds} ${join(' ', map(args, quote))} </dev/null 2>&1`, 'r');
 	if (!pipe) return { error: 'Cannot start command', unknown: true };
 	let output = '', failure;
@@ -130,7 +135,9 @@ function identity(pid) {
 	assert(match('' + pid, /^[1-9][0-9]*$/));
 	const path = '/proc/' + pid + '/stat';
 	if (!stat(path)) return null;
-	const raw = assert(fs.readfile(path, 4096), 'Process identity unavailable');
+	const raw = fs.readfile(path, 4096);
+	if (!raw && !stat(path)) return null;
+	assert(raw, 'Process identity unavailable');
 	const start = split(substr(raw, rindex(raw, ') ') + 2), ' ')[19];
 	assert(match(start, /^[0-9]+$/), 'Malformed process identity');
 	return pid + ':' + start;

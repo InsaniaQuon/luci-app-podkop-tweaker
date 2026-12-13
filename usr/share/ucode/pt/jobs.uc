@@ -98,7 +98,10 @@ function work(lane, id, operations) {
 		const path = `${root}/request-${id}`;
 		const raw = io.read(path, maxState);
 		assert(fs.unlink(path));
-		result = operations[claimed.operation].run(io.decode(raw), id);
+		const run = () => operations[claimed.operation].run(io.decode(raw), id);
+		// Native updates acquire the exclusive guard after download. Other
+		// workers hold its shared side for the entire mutation, not just admission.
+		result = claimed.operation in ['apply_update','tweaker_git_update'] ? run() : io.writer(run);
 		assert(type(result) == 'object');
 	} catch (e) {
 		result = { error: e.message, unknown: true };

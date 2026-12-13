@@ -1,4 +1,5 @@
 'use strict';
+import * as fs from 'fs';
 const io = require('pt.io');
 const path = '/etc/config/pt-update.log';
 const cap = 4194304;
@@ -133,7 +134,8 @@ function tail(size) {
 	const st = io.stat(path);
 	if (!st) return {};
 	assert(st.type == 'file');
-	const fd = assert(require('fs').open(path, 'r'));
+	fs.error();
+	const fd = assert(fs.open(path, 'r'));
 	const offset = max(st.size - size, 0);
 	let raw;
 	try {

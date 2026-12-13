@@ -9,6 +9,11 @@ function fails(fn) {
 const files = '/tmp/config';
 io.publish(files, 'abc', null);
 assert(io.read(files, 3) === 'abc' && fs.stat(files).mode == 0600);
+assert(!fs.mkdir(files,0700));
+assert(io.read(files, 3) === 'abc');
+fails(() => io.exclusive(files,'overwrite'));
+io.exclusive('/tmp/other','ok');
+assert(io.read('/tmp/other',2) === 'ok' && io.read(files,3) === 'abc');
 fails(() => io.read(files, 2));
 fails(() => io.publish(files, 'new', 'old'));
 assert(io.read(files, 3) === 'abc');

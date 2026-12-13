@@ -1,10 +1,5 @@
 'use strict';
-const io = require('pt.io');
-
-function valid(url, secure) {
-	return type(url) == 'string' && length(url) <= 4096 && !match(url, /[[:cntrl:][:space:]]/) &&
-		!!match(url, secure ? /^https:\/\/[^\/]+/ : /^https?:\/\/[^\/]+/);
-}
+const io = require('pt.io'), valid = require('pt.schema').http;
 
 function command(url, opts) {
 	assert(valid(url, opts.secure), 'Invalid HTTP(S) URL');

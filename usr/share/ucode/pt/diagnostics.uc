@@ -175,4 +175,4 @@ function observation(id) {
 			'No resolver observations yet; no conclusion about DNS leaks is possible' };
 }
 
-return { context, chain, targets, outcome, domain, round, dns, proxy, e2e, observation };
+return { context, chain, targets, outcome, domain, probe, round, dns, proxy, e2e, observation };

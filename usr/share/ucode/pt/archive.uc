@@ -11,7 +11,8 @@ const required = [defaults, ...executables, versionPath,
 	'www/luci-static/resources/pt/common.js','www/luci-static/resources/pt/jobs.js',
 	...map(['config','stubby','singbox','diagnostics','subscriptions','argon','import_export','system_info','update','about'],
 		page => `www/luci-static/resources/pt/pages/${page}.js`),
-	...map(['http','api','io','automation','worker','restart','web','generator','archive','update','install','recovery'],
+	...map(['http','api','io','automation','worker','restart','web','generator','archive','update','install','recovery',
+		'guard','schema','bootstrap','legacy','migrate'],
 		name => `usr/share/ucode/pt/${name}.uc`)];
 
 function allowed(path) {
@@ -87,19 +88,21 @@ function parse(tar) {
 	return { ...result, files };
 }
 
-function unpack(bytes) {
+function inflate(bytes,legacy) {
 	assert(type(bytes) == 'string' && length(bytes) >= 18 && length(bytes) <= limit &&
 		substr(bytes,0,4) === '\x1f\x8b\x08\x00', 'Invalid or oversized gzip payload');
 	let expected = 0;
 	for (let i=0; i<4; i++) expected = expected * 256 + ord(bytes,length(bytes)-1-i);
-	assert(expected > 0 && expected <= stream, 'Invalid gzip size');
+	assert(expected > 0 && expected <= (legacy ? 5242880 : stream), 'Invalid gzip size');
 	return io.temporary('/tmp',dir => {
 		const path = dir + '/archive.gz';
 		io.exclusive(path,bytes);
 		const decoded = io.exec(['/bin/gzip','-dc',path],20,expected);
 		assert(decoded.success && length(decoded.output) === expected, 'Cannot verify compressed payload');
-		return parse(decoded.output);
+		return decoded.output;
 	});
 }
 
-return { allowed, version, manifest, parse, unpack, defaults, required, limit, expanded, metadata };
+function unpack(bytes) { return parse(inflate(bytes,false)); }
+
+return { allowed, version, manifest, parse, unpack, inflate, defaults, required, limit, expanded, metadata };
