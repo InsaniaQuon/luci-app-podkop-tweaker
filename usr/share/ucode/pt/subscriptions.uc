@@ -40,9 +40,11 @@ function view() {
 }
 
 function fetch(url, seconds) {
-	const request = net.fetch(url, { agent: 'sing-box', limit: bind.cap, seconds });
-	if (request.error) return request;
-	return { proxies: bind.feed(request.data) };
+	// Only an explicitly configured HTTP feed may use plaintext on any hop.
+	const plain = type(url) === 'string' && index(url, 'http://') === 0;
+	const request = net.fetch(url, { agent: 'sing-box', limit: bind.cap, seconds, secure: !plain });
+	if (request.error) return { ...request, http_warning: plain };
+	return { proxies: bind.feed(request.data), http_warning: plain };
 }
 
 function same(slot, p) {
@@ -284,7 +286,7 @@ function routes(api) {
 	api.subscription_detach = { post: true, run: detach };
 	api.subscription_fetch = { post: true, run: p => {
 		const result = fetch(p.url, 15);
-		return { ...result, success: !result.error, http_warning: index(p.url, 'http://') == 0 };
+		return { ...result, success: !result.error };
 	} };
 	api.download_sub_backup = { run: () => ({ filename: 'podkop-sub-backup.conf', body: io.read(backup, bind.cap) }) };
 	api.read_update_log = { run: () => ({ lines: split(journal.read(), '\n') }) };

@@ -44,6 +44,6 @@ function register(name, op) {
 for (let name, op in operations) register(name, op);
 methods.job_status = { run: p => {
 	assert(exists(operations, p.operation));
-	return jobs.status(operations[p.operation].lane, p.id);
+	return jobs.status(operations[p.operation].lane, p.id, p.operation);
 } };
 return methods;

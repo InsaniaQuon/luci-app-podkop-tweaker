@@ -26,4 +26,21 @@ for (const state of ['interrupted','completed','failed']) {
     });
     assert.deepEqual([posts, reads, callbacks], [1, 1, 1]);
 }
-console.log('PASS: lost job ACK, read-only verification and terminal ownership');
+{
+    let posts = 0, reads = 0;
+    const id = 'c'.repeat(32);
+    const PT = {
+        api: '/api', newOperationId: () => id,
+        postJson(url, params, cb) { posts++; cb(null, {kind:'transport'}); },
+        getJson(url, cb) {
+            assert.equal(url, '/api/job_status?operation=apply_update&id='+id);
+            reads++;
+            cb({id, operation:reads === 1 ? 'clear_cache' : 'apply_update', state:'completed', result:{read:reads}},200);
+        }
+    };
+    jobs.install(PT,['apply_update']);
+    const result = await new Promise(resolve => PT.postJson('/api/apply_update','',resolve,3000));
+    assert.deepEqual(result,{read:2});
+    assert.equal(posts,1);
+}
+console.log('PASS: lost job ACK, read-only verification and terminal operation ownership');

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Reproducible USTAR payloads for the native Tweaker receiver (v1.0.0)."""
+"""Reproduce the single-file signed USTAR payload for the native receiver (v2.0.0)."""
 import argparse
+import base64
 import gzip
 import hashlib
 import io
@@ -16,10 +17,11 @@ VERSION, REVISION = re.fullmatch(
     IDENTITY.read_text(encoding="utf-8")).groups()
 NAME = f"luci-app-podkop-tweaker-v{VERSION}.tar.gz"
 INDEX = "manifest.json"
+SIGNATURE = ROOT / "release" / (INDEX + ".sig")
 LIMIT = 2 << 20
 
 
-def inventory():
+def source():
     files = {}
     rows = []
     for folder in ("etc", "usr", "www"):
@@ -41,7 +43,26 @@ def inventory():
             rows.append(dict(path=name, size=len(raw), mode=mode, kind=kind,
                              sha256=hashlib.sha256(raw).hexdigest()))
     meta = dict(format=1, version=VERSION, revision=int(REVISION), files=rows)
-    index = json.dumps(meta, separators=(",", ":"), ensure_ascii=True).encode() + b"\n"
+    # Format 1: compact ASCII JSON, fields and entries in the order above,
+    # one final LF. Sign these exact bytes before appending the last field.
+    message = json.dumps(meta, separators=(",", ":"), ensure_ascii=True).encode() + b"\n"
+    return message, files
+
+
+def comment(message):
+    # Detect a stale public pin during a source build. Only usign authenticates it.
+    return "SHA256:" + hashlib.sha256(message).hexdigest()
+
+
+def inventory():
+    message, files = source()
+    header, encoded, end = SIGNATURE.read_bytes().split(b"\n")
+    if end or header != b"untrusted comment: " + comment(message).encode():
+        raise ValueError("Source changed; sign the manifest with channel.py --prepare-manifest")
+    signature = base64.b64decode(encoded, validate=True)
+    if len(signature) != 74 or not signature.startswith(b"Ed") or base64.b64encode(signature) != encoded:
+        raise ValueError("Invalid usign manifest signature")
+    index = message[:-2] + b',"signature":"' + encoded + b'"}\n'
     if len(index) > 131072 or len(files) >= 512 or sum(len(raw) for raw, _ in files.values()) + len(index) > 8 << 20:
         raise ValueError("Exceeded receiver limits")
     return {INDEX: (index, 0o644), **files}

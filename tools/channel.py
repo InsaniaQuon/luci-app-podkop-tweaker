@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v1.0.0 | Prepare a signed, immutable native release and verify its exact bytes."""
+"""v2.0.0 | Sign the offline manifest, then prepare the immutable four-file release."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import tarfile
+import tempfile
 
 import build
 
@@ -96,10 +97,29 @@ def check_files(directory, expected):
     return hashlib.sha256(canonical({n: hashlib.sha256(expected[n]).hexdigest() for n in NAMES})).hexdigest()
 
 
-def sign(directory, bridge, sources, usign, secret):
+def check_secret(secret):
     if (secret.is_symlink() or not secret.is_file() or stat.S_IMODE(secret.stat().st_mode) != 0o600 or
             stat.S_IMODE(secret.parent.stat().st_mode) != 0o700 or secret.resolve().is_relative_to(build.ROOT)):
         raise ValueError("A private external signing key is required")
+
+
+def manifest(scratch, usign, secret, prepare):
+    message, _ = build.source()
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="manifest-") as tmp:
+        path = Path(tmp) / build.INDEX
+        path.write_bytes(message)
+        signature = path.with_suffix(".json.sig") if prepare else build.SIGNATURE
+        if prepare:
+            subprocess.run([usign, "-S", "-s", secret, "-m", path, "-x", signature,
+                            "-c", build.comment(message)], check=True)
+        subprocess.run([usign, "-V", "-p", PUB, "-m", path, "-x", signature], check=True)
+        if prepare:
+            build.SIGNATURE.write_bytes(signature.read_bytes())
+            build.inventory()
+            print("Pinned public manifest signature:", build.comment(message))
+
+
+def sign(directory, bridge, sources, usign, secret):
     expected = bundle(bridge, sources)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if any(p.name != build.NAME for p in directory.iterdir()):
@@ -116,10 +136,20 @@ def sign(directory, bridge, sources, usign, secret):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
-    cli.add_argument("--bridge", required=True, type=Path)
+    cli.add_argument("directory", nargs="?", type=Path)
+    cli.add_argument("--prepare-manifest", action="store_true", help="Sign current sources and pin only the public signature")
+    cli.add_argument("--scratch", required=True, type=Path)
+    cli.add_argument("--bridge", type=Path)
     cli.add_argument("--source", action="append", type=Path, default=[])
     cli.add_argument("--usign", type=Path, required=True)
     cli.add_argument("--secret", type=Path, required=True)
     options = cli.parse_args()
-    sign(options.directory, options.bridge, options.source, options.usign, options.secret)
+    if options.prepare_manifest:
+        if options.directory or options.bridge or options.source:
+            cli.error("Prepare the manifest before selecting a release directory or bridge")
+    elif not options.directory or not options.bridge:
+        cli.error("Specify the release directory and --bridge")
+    check_secret(options.secret)
+    manifest(options.scratch, options.usign, options.secret, options.prepare_manifest)
+    if not options.prepare_manifest:
+        sign(options.directory, options.bridge, options.source, options.usign, options.secret)

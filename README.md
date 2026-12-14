@@ -56,7 +56,9 @@ installs and verifies the bridge when needed, and starts subscription sync.
 Wait for `"verified": true`. The installer saves recovery files on the
 router before switching. Repeating the command on 5.x checks the installation.
 For subsequent updates use **System Information → Check for updates → Update from Git**
-or **Local Update**.
+or **Local Update**. For offline updates, select a single signed `.tar.gz`.
+Starting with 5.1.0, Local Update checks the embedded signature on upload
+and again before installation. On 5.0.0, use Git Update for signature verification.
 GitHub's **Latest** release stays on the 4.17.0 bridge during migration.
 
 ## Argon Config (optional)

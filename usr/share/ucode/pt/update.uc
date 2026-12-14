@@ -21,20 +21,32 @@ function asset(data) {
 	return data;
 }
 
+// Only incoming local archives require the embedded signature. Git authenticates
+// the exact archive through its signed index, including pre-signature releases.
+function localArchive(bytes) {
+	const next = archive.unpack(bytes);
+	require('pt.channel').verifyManifest(next);
+	return next;
+}
+
 function preview(p) {
 	return io.locked('web-update',() => {
 		assert(!require('pt.jobs').active('web') && !web.holding(), 'Web operation in progress');
-		const next = archive.unpack(p.content), cmp = compare(next.data.version);
+		const digest = io.sha256(p.content);
+		let next;
+		try { next = localArchive(p.content); }
+		catch (e) { return { error:'Cannot verify archive', details:e.message, signature_verified:false, digest }; }
+		const cmp = compare(next.data.version);
 		const diff = install.plan('',install.installed(''),next);
 		io.publish(path,p.content,io.read(path,archive.limit,true));
 		return { success:true, current_version:info.version, archive_version:next.data.version,
-			same_version:cmp === 0, can_update:cmp > 0, changes:diff.counts, digest:io.sha256(p.content) };
+			same_version:cmp === 0, can_update:cmp > 0, changes:diff.counts, signature_verified:true, digest };
 	});
 }
 
 function candidate(bytes,digest,version,git,p) {
 	assert(io.sha256(bytes) === digest, 'Archive changed; repeat preview');
-	const next = archive.unpack(bytes);
+	const next = git ? archive.unpack(bytes) : localArchive(bytes);
 	assert(next.data.version === version, 'Unexpected archive version');
 	policy(version,git,p);
 	return next;

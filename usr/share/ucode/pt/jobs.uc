@@ -39,10 +39,11 @@ function update(slot, job) {
 	return job;
 }
 
-function status(lane, id) {
-	const job = observe(load(lane).job);
-	if (!valid(id) || job?.id !== id) return { error: 'No matching job', unknown: true };
-	return job;
+function status(lane, id, operation) {
+	const job = load(lane).job;
+	if (!valid(id) || job?.id !== id || type(operation) !== 'string' || job.operation !== operation)
+		return { error: 'No matching job', unknown: true };
+	return observe(job);
 }
 
 function active(lane) { return observe(load(lane).job)?.state in ['queued','running']; }

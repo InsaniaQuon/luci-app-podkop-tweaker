@@ -9,6 +9,24 @@ function reject(fn) {
 }
 const tar = io.read('payload.tar',9437184), next = a.parse(tar);
 assert(next.data.version === require('pt.version').version);
+// The ARM64 fixture has no usign binary. Exercise the exact verification
+// boundary; signed.uc additionally verifies both signatures with OpenWrt usign.
+const channel = require('pt.channel'), exec = io.exec;
+const sig = next.data.signature;
+assert(type(sig) === 'string' && length(sig) === 100);
+const unsigned = replace(next.raw,`,"signature":"${sig}"`,'');
+let calls = 0;
+io.exec = args => {
+	assert(args[0] === '/usr/bin/usign' && args[1] === '-V');
+	assert(io.read(args[6],a.metadata) === unsigned && split(io.read(args[8],1024),'\n')[1] === sig);
+	calls++;
+	return calls === 1 ? {success:true} : {unknown:true};
+};
+channel.verifyManifest(next);
+reject(() => channel.verifyManifest(next));
+reject(() => channel.verifyManifest(a.manifest(unsigned)));
+assert(calls === 2);
+io.exec = exec;
 reject(() => a.parse(substr(tar,0,156)+'2'+substr(tar,157)));
 reject(() => a.parse(substr(tar,0,1024)+'X'+substr(tar,1025)));
 reject(() => a.parse(substr(tar,0,-1)+'x'));
@@ -49,7 +67,9 @@ install.write(first.changes);
 install.check(root,install.installed(root));
 assert(io.read(path,1024) === custom && io.stat(path).mode === 0600);
 const old = 'usr/share/ucode/pt/obsolete.uc', code = 'www/luci-static/resources/pt/common.css';
-const future = io.decode(next.raw), raw = 'old\n';
+// An older installed generation lacks a signature. Its code hashes and
+// rollback ownership still apply when switching back to this payload.
+const future = io.decode(unsigned), raw = 'old\n';
 push(future.files,{path:old,kind:'code',size:length(raw),sha256:io.sha256(raw),mode:0644});
 for (let row in future.files) if (row.path == code) { row.size = length(raw); row.sha256 = io.sha256(raw); }
 const update = { ...a.manifest(io.stringify(future)),files:{...next.files,[code]:raw,[old]:raw} };

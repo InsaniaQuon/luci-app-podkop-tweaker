@@ -290,6 +290,7 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-update-versions{display:flex;align-items:center;gap:8px;font-size:13px;flex-wrap:wrap;margin-bottom:12px}
 .ps-update-version-label{color:var(--ps-text-muted)}
 .ps-update-version-value{font-weight:600;color:var(--ps-text)}
+#ps-archive-digest{font:var(--ps-mono-size)/var(--ps-mono-line-height) var(--ps-mono-font);overflow-wrap:anywhere;user-select:all}
 .ps-update-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ps-update-status{font-size:13px;font-weight:600}
 .ps-restart-retry{margin:6px 0 0 8px!important}

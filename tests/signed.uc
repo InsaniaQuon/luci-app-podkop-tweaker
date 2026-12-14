@@ -14,9 +14,36 @@ for (let a in [data.target,data.bridge,data.migrator]) {
 }
 const modules = io.decode(io.read('migrator.json',1048576));
 for (let path, raw in modules) assert(io.read('usr/share/ucode/pt/'+path,1048576) === raw);
-const target = require('pt.archive').unpack(io.read(data.target.name,data.target.size));
+const archive = require('pt.archive'), update = require('pt.update');
+const content = io.read(data.target.name,data.target.size), target = archive.unpack(content);
 assert(target.data.version === app.version && target.data.revision === app.revision);
+const local = update.candidate(content,data.target.sha256,app.version,false,{reinstall:'1'});
+assert(local.raw === target.raw);
+const sig = local.data.signature, suffix = `,"signature":"${sig}"}\n`;
+const message = substr(local.raw,0,-length(suffix)) + '}\n';
+const reject = loadfile('tests/checks.uc')().reject;
+function refuse(text, reason) {
+	const manifest = archive.manifest(text);
+	reject(() => channel.verifyManifest(manifest),reason);
+}
+refuse(message, 'Missing archive signature');
+refuse(replace(local.raw,sig,'bad'), 'Invalid archive signature');
+refuse(replace(local.raw,sig,sig+'!'), 'Invalid archive signature');
+const failure = 'Archive signature verification failed';
+refuse(replace(local.raw,sig,substr(sig,0,40)+(substr(sig,40,1)==='A'?'B':'A')+substr(sig,41)),failure);
+refuse(replace(local.raw,local.data.files[0].sha256,io.sha256('changed')),failure);
+refuse(replace(local.raw,`"revision":${app.revision}`,`"revision":${app.revision===1?2:1}`),failure);
+refuse(replace(local.raw,`"version":"${app.version}"`,`"version":"${app.version==='5.99.0'?'5.98.0':'5.99.0'}"`),failure);
+refuse(replace(local.raw,sig,split(signature,'\n')[1]),failure);
+// An independently valid signature by an unrelated, disposable key is not a release.
+io.temporary('/tmp',dir => {
+	const pub = dir+'/test.pub', key = dir+'/test.sec', path = dir+'/message', proof = path+'.sig';
+	io.exclusive(path,message);
+	for (let args in [['-G','-p',pub,'-s',key],['-S','-m',path,'-s',key,'-x',proof],['-V','-p',pub,'-m',path,'-x',proof]])
+		assert(io.exec(['/usr/bin/usign',...args],5,1024).success);
+	refuse(replace(local.raw,sig,split(io.read(proof,1024),'\n')[1]),failure);
+});
 const legacy = require('pt.legacy');
 const bridge = legacy.unpack(io.read(data.bridge.name,data.bridge.size),data.bridge);
 assert(legacy.identity(bridge[legacy.ctrl]) === legacy.bridge);
-print('PASS: native usign, modified message and signature rejected; exact migrator, app and bridge\n');
+print('PASS: OpenWrt usign for index and Local Reinstall; missing, malformed, altered and foreign signatures rejected; exact migrator, app and bridge\n');

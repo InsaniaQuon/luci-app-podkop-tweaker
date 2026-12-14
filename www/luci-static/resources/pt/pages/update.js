@@ -21,7 +21,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-update-block">
-            <p style="margin:0 0 12px;font-size:13px;color:var(--ps-text-muted)">Choose a Tweaker 5.x archive (.tar.gz, up to 2 MiB). Upload checks the archive and shows its version. Select Update for a newer version or Reinstall for the same version.</p>
+            <p style="margin:0 0 12px;font-size:13px;color:var(--ps-text-muted)">Choose a signed Tweaker 5.x archive (.tar.gz, up to 2 MiB). The router verifies its signature offline on upload and again before installation. Select Update for a newer version or Reinstall for the same version.</p>
 
             <div class="ps-drop-zone" id="ps-drop-zone">
                 <input type="file" id="ps-file-input" accept=".tar.gz,.tgz" style="display:none" />
@@ -35,6 +35,12 @@ function markup(info, html) {
                     <span class="ps-update-version-value" id="ps-current-ver"></span>
                     <span class="ps-update-version-label">Archive version:</span>
                     <span class="ps-update-version-value" id="ps-archive-ver"></span>
+                    <span class="ps-update-version-label">Signature:</span>
+                    <span class="ps-update-version-value" id="ps-archive-signature"></span>
+                </div>
+                <div class="ps-update-versions">
+                    <span class="ps-update-version-label">SHA-256:</span>
+                    <span id="ps-archive-digest"></span>
                 </div>
                 <div class="ps-update-actions" id="ps-update-actions"></div>
             </div>
@@ -56,6 +62,8 @@ function mount(PT) {
     var resultEl = document.getElementById('ps-update-result');
     var currentVerEl = document.getElementById('ps-current-ver');
     var archiveVerEl = document.getElementById('ps-archive-ver');
+    var signatureEl = document.getElementById('ps-archive-signature');
+    var digestEl = document.getElementById('ps-archive-digest');
     var actionsEl = document.getElementById('ps-update-actions');
     var uploading = false;
     var applying = false;
@@ -75,9 +83,19 @@ function mount(PT) {
         document.getElementById('ps-apply-btn').addEventListener('click', function() { doApply(reinstall); });
     }
 
+    function validDigest(value) {
+        return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+    }
+
+    function clearPreview() {
+        archiveDigest = archiveVersion = '';
+        currentVerEl.textContent = archiveVerEl.textContent = signatureEl.textContent = digestEl.textContent = '-';
+        archiveVerEl.style.color = signatureEl.style.color = '';
+    }
+
     function showResult(data) {
-        if (typeof data.digest !== 'string' || !/^[0-9a-f]{64}$/.test(data.digest) ||
-            data.current_version !== PT.version || !/^5\.\d+\.\d+$/.test(data.archive_version) ||
+        if (data.success !== true || data.signature_verified !== true || !validDigest(data.digest) ||
+            data.current_version !== PT.version || typeof data.archive_version !== 'string' || !/^5\.\d+\.\d+$/.test(data.archive_version) ||
             typeof data.can_update !== 'boolean' || data.same_version !== (data.archive_version === PT.version) ||
             (data.same_version && data.can_update)) return showError('Invalid update preview');
         archiveDigest = data.digest;
@@ -85,6 +103,9 @@ function mount(PT) {
         resultEl.style.display = '';
         currentVerEl.textContent = 'v' + data.current_version;
         archiveVerEl.textContent = 'v' + data.archive_version;
+        signatureEl.textContent = 'Verified';
+        signatureEl.style.color = PT.color('success');
+        digestEl.textContent = archiveDigest;
 
         if (data.same_version) {
             archiveVerEl.style.color = PT.color('warning');
@@ -98,10 +119,13 @@ function mount(PT) {
         }
     }
 
-    function showError(text, details) {
+    function showError(text, details, data) {
         resultEl.style.display = '';
-        currentVerEl.textContent = '-';
-        archiveVerEl.textContent = '-';
+        if (data && data.signature_verified === false) {
+            signatureEl.textContent = 'Not verified';
+            signatureEl.style.color = PT.color('error');
+            if (validDigest(data.digest)) digestEl.textContent = data.digest;
+        }
         actionsEl.innerHTML = '';
         var span = document.createElement('span');
         span.className = 'ps-update-status';
@@ -111,6 +135,7 @@ function mount(PT) {
 
     function uploadFile(file) {
         if (uploading || applying) return;
+        clearPreview();
         if (file.size > uploadMaxSize) {
             showError('Archive too large (max ' + uploadMaxSize + ' bytes)');
             return;
@@ -125,7 +150,7 @@ function mount(PT) {
             uploading = false;
             fileInput.disabled = false;
             if (error) {
-                showError(error.message, error.details);
+                showError(error.message, error.details, error.data);
             } else if (resp.success) {
                 showResult(resp);
             } else {
@@ -137,7 +162,7 @@ function mount(PT) {
     function doApply(reinstall) {
         var applyBtn = document.getElementById('ps-apply-btn');
         var statusEl = document.getElementById('ps-apply-status');
-        if (!applyBtn || applying) return;
+        if (!applyBtn || uploading || applying || !archiveDigest) return;
 
         applying = true;
         fileInput.disabled = true;

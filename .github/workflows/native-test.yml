@@ -26,14 +26,14 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.gate.outputs.digest }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
           # A release always tests its triggering commit, including the 4.16.0 ancestor.
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -53,7 +53,7 @@ jobs:
             tag="$(/usr/bin/python3 -B tools/roundtrip.py --tag)"
           fi
           /usr/bin/python3 -B tools/ci.py --scratch .test_tmp --output .test_tmp/verified --tag "$tag" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: verified-release-archive
@@ -81,11 +81,11 @@ jobs:
           source /etc/os-release
           [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.ARTIFACT_ID }}
           path: .test_tmp/roundtrip

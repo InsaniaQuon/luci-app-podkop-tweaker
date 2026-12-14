@@ -3,7 +3,7 @@ import { mount } from './view.mjs';
 
 const current = '5.1.0', digest = 'bc'.repeat(32), limit = 2 ** 21;
 const archive = new File([new Uint8Array(limit-2),new Uint8Array([0,255])],'synthetic.tar.gz');
-const preview = {success:true,current_version:current,archive_version:current,digest,same_version:true,can_update:false};
+const preview = {success:true,current_version:current,archive_version:current,digest,signature_verified:true,same_version:true,can_update:false};
 const page = () => mount('update',{info:{version:current}});
 function drop(f,file=archive) {
     f.el('drop-zone').emit('drop',{dataTransfer:{files:[file]}});
@@ -13,7 +13,8 @@ function drop(f,file=archive) {
     drop(f,new File([archive,'x'],'too-large.tar.gz'));
     assert.match(f.el('update-actions').textContent,/too large/);
     assert.deepEqual(f.posts,[]);
-    for (const change of [{digest:''},{digest:digest.toUpperCase()},{same_version:false},{can_update:true},
+    for (const change of [{signature_verified:undefined},{signature_verified:'true'},{signature_verified:false},
+        {digest:''},{digest:digest.toUpperCase()},{same_version:false},{can_update:true},
         {archive_version:'4.17.0'},{current_version:'5.1.1'},{can_update:0}]) {
         drop(f);
         f.post('upload_update').reply({...preview,...change});
@@ -23,6 +24,18 @@ function drop(f,file=archive) {
     drop(f);
     f.post('upload_update').reply({...preview,archive_version:'5.0.9',same_version:false});
     assert.match(f.el('update-actions').textContent,/older/);
+    assert.equal(f.document.getElementById('ps-apply-btn'),null);
+    assert.equal(f.el('archive-signature').textContent,'Verified');
+    assert.equal(f.el('archive-digest').textContent,digest);
+    drop(f);
+    assert.equal(f.el('archive-signature').textContent,'-');
+    assert.equal(f.el('archive-digest').textContent,'-');
+    const changed = '09'.repeat(32);
+    f.post('upload_update').reply({error:'Cannot verify archive',details:'Missing archive signature',
+        signature_verified:false,digest:changed});
+    assert.equal(f.el('archive-signature').textContent,'Not verified');
+    assert.equal(f.el('archive-digest').textContent,changed);
+    assert.match(f.el('update-actions').textContent,/Missing archive signature/);
     assert.equal(f.document.getElementById('ps-apply-btn'),null);
 }
 
@@ -40,6 +53,8 @@ for (const reinstall of [false,true]) {
     assert.deepEqual(await uploaded.bytes(),await archive.bytes());
     upload.reply({...preview,archive_version:target,same_version:reinstall,can_update:!reinstall});
     upload.onerror();
+    assert.equal(f.el('archive-signature').textContent,'Verified');
+    assert.equal(f.el('archive-digest').textContent,digest);
     const btn = f.el('apply-btn');
     assert.match(btn.textContent,reinstall ? /Reinstall/ : /Update/);
     btn.click(); btn.click(); drop(f);

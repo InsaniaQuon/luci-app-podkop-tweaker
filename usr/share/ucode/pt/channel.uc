@@ -1,5 +1,5 @@
 'use strict';
-// GitHub locates an index. Only the offline release key authorizes its bytes.
+// The installed release key authorizes both the Git index and offline manifests.
 const io = require('pt.io'), net = require('pt.net'), builds = require('pt.builds');
 const repo = 'InsaniaQuon/luci-app-podkop-tweaker';
 const key = 'untrusted comment: Podkop Tweaker 5.x release index\nRWSUWis0o378KI2uXNQ2YpNrLmIih+o5UWpg+Evdj+Y7vS1uHyUjFV8H\n';
@@ -40,18 +40,36 @@ function validate(data, expected) {
 	return data;
 }
 
-function verify(raw, signature, expected) {
-	assert(type(raw) === 'string' && length(raw) && length(raw) <= 65536 &&
-		type(signature) === 'string' && length(signature) && length(signature) <= 1024,'Invalid signed metadata');
-	io.temporary('/tmp',dir => {
-		const message = dir+'/channel.json', sig = message+'.sig', pub = dir+'/release.pub';
+function signed(raw, signature) {
+	return io.temporary('/tmp',dir => {
+		const message = dir+'/message', sig = message+'.sig', pub = dir+'/release.pub';
 		io.exclusive(message,raw);
 		io.exclusive(sig,signature);
 		io.exclusive(pub,key);
-		assert(io.exec(['/usr/bin/usign','-V','-q','-p',pub,'-m',message,'-x',sig],5,1024).success,
-			'Tweaker index signature verification failed');
+		return io.exec(['/usr/bin/usign','-V','-q','-p',pub,'-m',message,'-x',sig],5,1024).success === true;
 	});
+}
+
+function verify(raw, signature, expected) {
+	assert(type(raw) === 'string' && length(raw) && length(raw) <= 65536 &&
+		type(signature) === 'string' && length(signature) && length(signature) <= 1024,'Invalid signed metadata');
+	assert(signed(raw,signature),'Tweaker index signature verification failed');
 	return validate(io.decode(raw),expected);
+}
+
+// Format 1 signs the original compact JSON through the final LF. Remove only
+// the exact last field emitted by build.py; never reserialize untrusted JSON.
+function verifyManifest(next) {
+	const sig = next.data.signature;
+	assert(sig != null, 'Missing archive signature');
+	assert(type(sig) === 'string' && length(sig) === 100 && match(sig,/^[A-Za-z0-9+\/]{99}=$/),
+		'Invalid archive signature');
+	const bytes = b64dec(sig), suffix = `,"signature":"${sig}"}\n`;
+	assert(length(bytes) === 74 && substr(bytes,0,2) === 'Ed' && b64enc(bytes) === sig &&
+		substr(next.raw,-length(suffix)) === suffix, 'Invalid archive signature');
+	const message = substr(next.raw,0,-length(suffix)) + '}\n';
+	assert(signed(message,`untrusted comment: Tweaker manifest\n${sig}\n`),
+		'Archive signature verification failed');
 }
 
 function release(proxy, includeClassic) {
@@ -84,4 +102,4 @@ function obtain(asset, offline, proxy) {
 	});
 }
 
-return { latest, validate, verify, release, obtain };
+return { latest, validate, verify, verifyManifest, release, obtain };

@@ -31,17 +31,28 @@ assert(!io.stat(shared) && io.locked('singbox',() => true));
 
 const id = io.randomID(), input = { text:'fixture-only' };
 let launches = 0, runs = 0;
-const submit = key => jobs.admit('web',key,'flush',input,() => { launches++; return false; });
-const ops = { flush:{ lane:'web',timeout:30,run:p => {
+const http = require('pt.api').job_status.run;
+const rpc = loadfile('usr/share/rpcd/ucode/podkop-tweaker')()['luci.podkopTweaker'].job.call;
+const lookup = { operation:'clear_cache', id };
+const submit = key => jobs.admit('web',key,lookup.operation,input,() => { launches++; return false; });
+const ops = { clear_cache:{ lane:'web',timeout:30,run:p => {
 	runs++;
 	assert(p.text === input.text && !io.stat(root+'/request-'+id));
 	return { success:true };
 } } };
 const lost = submit(id);
-assert(!lost.accepted && lost.unknown && jobs.active('web') && !jobs.status('web',id).text);
+assert(!lost.accepted && lost.unknown && jobs.active('web') && http(lookup).state === 'queued' && !http(lookup).text);
+assert(rpc({args:lookup}).state === 'queued');
 assert(io.stat(root+'/request-'+id).mode === 0600);
 assert(submit(id).error && jobs.admit('packages',io.randomID(),'install',{},() => true).error);
 assert(jobs.work('web',id,ops).state === 'completed' && !jobs.work('web',id,ops));
+const finished = io.read(root+'/job-web.json',8192);
+for (let args in [{...lookup,operation:'apply_update'}, {...lookup,id:io.randomID()}, {operation:lookup.operation}]) {
+	for (let reply in [http(args),rpc({args})])
+		assert(reply.error === 'No matching job' && reply.unknown === true && !reply.result && !reply.id);
+}
+assert(http(lookup).result.success && rpc({args:lookup}).state === 'completed' && !rpc({args:lookup}).result);
+assert(io.read(root+'/job-web.json',8192) === finished);
 assert(launches === 1 && runs === 1);
 const next = io.randomID();
 submit(next);
@@ -54,11 +65,11 @@ const stale = io.randomID(), record = root+'/job-web.json';
 submit(stale);
 const raw = io.read(record,8192);
 io.publish(record,io.stringify({ ...io.decode(raw),created:time()-60 }),raw);
-assert(jobs.status('web',stale).state === 'start_unconfirmed' && !jobs.work('web',stale,ops));
+assert(http({...lookup,id:stale}).state === 'start_unconfirmed' && !jobs.work('web',stale,ops));
 const failed = io.randomID();
 submit(failed);
 assert(!io.stat(root+'/request-'+stale));
-ops.flush.run = () => ({ large:check.bytes(1048576) });
+ops.clear_cache.run = () => ({ large:check.bytes(1048576) });
 assert(jobs.work('web',failed,ops).result.unknown && !jobs.active('web'));
 reject(() => jobs.admit('web',io.randomID(),'flush',{large:check.bytes(1048576)},() => true),'input too large');
 assert(!length(fs.glob(root+'/request-*')));
