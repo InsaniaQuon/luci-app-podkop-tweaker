@@ -24,8 +24,8 @@ function github(repo, tag, proxy) {
 	if (tag) assert(tag === 'v' + builds.tag(tag) && builds.parts(tag));
 	const path = tag ? 'tags/' + tag : 'latest';
 	const r = net.fetch(`https://api.github.com/repos/${repo}/releases/${path}`,
-		{ secure: true, seconds: 20, limit: 524288, proxy });
-	assert(!r.error, `Cannot check ${repo}: ${r.error} (${r.code ?? 'unknown'})`);
+		{ secure: true, release:true, seconds: 20, limit: 524288, proxy });
+	assert(!r.error, `Cannot check ${repo}: ${r.error}`);
 	const value = io.decode(r.data);
 	assert(value?.draft === false && value.prerelease === false && type(value.tag_name) == 'string' &&
 		(!tag || value.tag_name === tag) && type(value.assets) == 'array', 'Unexpected GitHub release');

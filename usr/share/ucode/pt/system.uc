@@ -47,17 +47,35 @@ function enabled(source, key) {
 	return !!key;
 }
 
-function refresh(params) {
+// A failed check may retain one display string for the same installation.
+// Never carry an old URL, digest, package plan or action into the new offer.
+function lastVersion(source, prior, scopeHash) {
+	if (!prior) return null;
+	try {
+		const old = io.decode(prior);
+		if (old.scope !== scopeHash) return null;
+		const data = old.result;
+		const v = data.error ? data.last_version :
+			source === 'engine' ? engine.display(data.latest.tag) : data.version;
+		if (type(v) == 'string' && length(v) <= 48 &&
+			match(v,/^[0-9]+\.[0-9]+\.[0-9]+(-(pdk-)?r[0-9]+)?$/)) return v;
+	} catch (e) { /* An unreadable prior value supplies no fallback. */ }
+	return null;
+}
+
+function refresh(params, progress) {
 	const local = scope(), proxy = net.route();
 	io.directory(root);
 	for (let source in sources) {
 		const key = local.keys[source];
 		if (!enabled(source,key) || (params.force !== '1' && cached(source,key))) continue;
+		if (progress) progress(source);
 		const path = cachePath(source), prior = io.read(path, 131072, true);
+		const scopeHash = io.sha256(io.stringify(key));
 		let result;
 		try { result = discover(source,key,proxy); }
-		catch (e) { result = { error: e.message }; }
-		const entry = { checked: time(), scope: io.sha256(io.stringify(key)), result };
+		catch (e) { result = { error:e.message, last_version:lastVersion(source,prior,scopeHash) }; }
+		const entry = { checked:time(), scope:scopeHash, result };
 		const raw = io.stringify(entry);
 		assert(length(raw) <= 131072);
 		io.publish(path, raw, prior);
@@ -70,9 +88,11 @@ function simple(item) {
 
 function view() {
 	const current = scope(), installed = current.items, binary = current.binary;
-	const bus = assert(connect(null,3));
-	const board = bus.call('system','board',{});
-	bus.disconnect();
+	// Board metadata is independent of APK and release facts. It can be
+	// temporarily unavailable while the LuCI services are being reloaded.
+	const bus = connect(null,3);
+	const board = bus ? bus.call('system','board',{}) : null;
+	if (bus) bus.disconnect();
 	const result = { podkop_version: simple(installed.podkop), luci_app_version: simple(installed['luci-app-podkop']),
 		stubby_version: simple(installed.stubby), sing_box_version: binary.version, sing_box_tags: binary.tags,
 		sing_box_features: binary.features, engine: { ...current.keys.engine }, tweaker_version: info.version,
@@ -81,6 +101,7 @@ function view() {
 	for (let source in sources) {
 		const key = current.keys[source];
 		if (!enabled(source,key)) continue;
+		let data;
 		try {
 			if (source == 'theme') {
 				const pending = require('pt.theme').pending();
@@ -92,7 +113,7 @@ function view() {
 					continue;
 				}
 			}
-			const data = cached(source,key);
+			data = cached(source,key);
 			if (!data) { result.check_due = true; continue; }
 			assert(!data.error, data.error);
 			let available = false;
@@ -126,6 +147,7 @@ function view() {
 			result.checks[source] = { update_available: available };
 		} catch (e) {
 			result.checks[source] = { error: e.message };
+			if (data?.error && data.last_version) result.checks[source].last_version = data.last_version;
 			if (source === 'engine') result.engine.error = e.message;
 			if (source === 'theme') result.argon_theme_error = e.message;
 		}
@@ -133,8 +155,9 @@ function view() {
 	return result;
 }
 
-function check(params) {
-	refresh(params);
+function check(params, progress) {
+	refresh(params,progress);
+	if (progress) progress('verify');
 	return view();
 }
 

@@ -4,13 +4,13 @@ import { connect } from 'ubus';
 const io = require('pt.io'), svc = require('pt.service'), jobs = require('pt.jobs'), info = require('pt.version');
 const path = '/tmp/pt-v5/restart.json', limit = 8192;
 
-function clear() {
+function clear(themeOnly) {
 	for (let file in assert(fs.lsdir('/tmp'))) {
 		if (!match(file,/^luci-indexcache\.[0-9a-f]+\.json$/)) continue;
 		const name = '/tmp/' + file;
 		assert(io.stat(name)?.type == 'file' && fs.unlink(name), 'Cannot clear LuCI menu cache');
 	}
-	for (let source in ['theme','engine','podkop','tweaker']) {
+	for (let source in (themeOnly === true ? ['theme'] : ['theme','engine','podkop','tweaker'])) {
 		const name = require('pt.system').cachePath(source);
 		if (io.stat(name)) assert(fs.unlink(name), 'Cannot clear release cache');
 	}
@@ -21,10 +21,14 @@ function record() {
 	return raw == null ? null : io.decode(raw);
 }
 
-function holding() {
+function activity() {
 	const old = record();
-	return old?.state in ['queued','restarting'] && time() - old.created < 120;
+	if (!(old?.state in ['queued','restarting']) || time() - old.created >= 120) return null;
+	return { operation:'luci_restart', state:old.state, elapsed:max(0,time()-old.created),
+		phase:old.target in ['theme','tweaker','cache'] ? old.target : null };
 }
+
+function holding() { return !!activity(); }
 
 function queue(id, target, version, revision) {
 	assert(jobs.valid(id) && target in ['cache','theme','tweaker']);
@@ -88,4 +92,4 @@ function flush(p) {
 	});
 }
 
-return { clear, queue, restart, status, flush, holding, confirm };
+return { clear, queue, restart, status, flush, holding, confirm, activity };

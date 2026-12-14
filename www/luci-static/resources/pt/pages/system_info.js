@@ -25,7 +25,7 @@ function markup(info, html) {
             <h3>System Information</h3>
             <button class="btn cbi-button" id="ps-check-updates">Check for updates</button>
             <button class="btn cbi-button" id="ps-refresh-info">Refresh</button>
-            <span class="ps-sysinfo-status" id="ps-update-status"></span>
+            <span class="ps-sysinfo-status" id="ps-update-status" role="status"></span>
         </div>
 
         <div class="ps-sysinfo-loading" id="ps-sysinfo-loading">Loading system information...</div>
@@ -93,6 +93,7 @@ function markup(info, html) {
             <ul style="margin:6px 0 0;padding-left:20px;">
                 <li><strong>Refresh:</strong> Reloads installed versions. Opening or refreshing this page also checks for missing or expired release information. Results are cached for up to 24 hours, errors for 2 minutes.</li>
                 <li><strong>Check for updates:</strong> Bypasses the cache for installed components. This does not install updates.</li>
+                <li><strong>In progress:</strong> Return to this page to see the current operation, stage and elapsed time. The page follows an existing operation without starting it again.</li>
                 <li><strong>Podkop:</strong> Backs up the config and starts the interactive installer in a terminal (ttyd). Click Refresh when it finishes.</li>
                 <li><strong>Podkop Tweaker:</strong> Update from Git verifies the signed release information and archive. The page reloads after verification. If prompted, sign in again and use Retry verification.</li>
                 <li><strong>Argon Theme:</strong> Updates the theme and installed companion packages, checks settings and reapplies saved typography. Use Resume to continue a saved update.</li>
@@ -125,28 +126,121 @@ function mount(PT) {
     var lastData = null;
     var webPending = false;
     var webGeneration = 0;
-
-    function runWebUpdate(url, params, status, button, expectedVersion, target) {
-        if (webPending) return;
-        webPending = true;
+    const paused = new Set();
+    const sources = { podkop: 'Podkop', tweaker: 'Tweaker', theme: 'Argon', engine: 'Podkop Engine' };
+    const operations = {
+        check_updates: 'Checking for updates', argon_theme_update: 'Argon Theme update',
+        tweaker_git_update: 'Tweaker Git update', apply_update: 'Tweaker local installation',
+        clear_cache: 'Clearing LuCI cache', luci_restart: 'LuCI restart',
+        engine_update: 'Podkop Engine update', update_start: 'Starting Podkop installer'
+    };
+    const variants = {
+        automatic:'Checking for updates automatically', manual:'Checking for updates',
+        resume:'Resuming Argon Theme update', reinstall:'Tweaker local reinstall',
+        downgrade:'Tweaker Git downgrade', switch:'Podkop Engine flavor switch', rollback:'Podkop Engine downgrade'
+    };
+    const stages = {
+        download: 'Downloading and verifying files', backup: 'Backing up settings', install: 'Installing',
+        verify: 'Verifying', config: 'Checking settings', css: 'Applying typography',
+        rpcd: 'Reloading RPC', cache: 'Clearing cache', restart: 'Restarting LuCI'
+    };
+    let observer;
+    window.addEventListener('pagehide', () => {
         webGeneration++;
-        checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = true;
-        if (button) button.disabled = true;
-        PT.restartAction({ target: target, url: url, params: params, status: status, expectedVersion: expectedVersion,
-            onFailure: function(error, uncertain) {
-                if (uncertain) return;
-                webPending = false;
-                checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = false;
-                if (button) button.disabled = false;
-                if (target === 'theme' && error.kind === 'application' && lastData) {
-                    lastData.argon_theme_resume_available = error.resume_available === true;
-                    lastData.argon_theme_phase = error.phase || null;
-                    // Relabel in place: keep the complete installer error/details.
-                    if (button) {
-                        button.textContent = error.resume_available ? 'Resume Theme Update' : 'Update Theme';
-                        button.title = error.phase ? 'Failed stage: ' + error.phase : '';
+        clearTimeout(observer);
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) loadInfo('restored');
+    });
+
+    function pause() {
+        webPending = true;
+        // Keep controls disabled by an invalid offer or uncertain outcome disabled.
+        for (const button of [refreshBtn, checkUpdatesBtn, clearCacheBtn, updatePodkopBtn, ...tableEl.querySelectorAll('.btn')]) {
+            if (!button.disabled) paused.add(button);
+            button.disabled = true;
+        }
+    }
+
+    function release() {
+        webPending = false;
+        for (const button of paused) button.disabled = false;
+        paused.clear();
+    }
+
+    function showActivity(el, job, refused) {
+        if (!Object.hasOwn(operations, job.operation)) return;
+        const key = job.phase;
+        let stage = Object.hasOwn(stages, key) ? stages[key] : '';
+        if (job.state === 'queued') stage = 'Queued';
+        else if (job.operation === 'check_updates' && Object.hasOwn(sources, key)) stage = sources[key];
+        else if (job.operation === 'luci_restart') stage = key === 'theme' ? 'Argon Theme' : 'Restarting';
+        else if (job.operation === 'engine_update' && key === 'restart') stage = 'Restarting Podkop';
+        else if (job.operation === 'argon_theme_update' && /^luci-[a-z0-9-]{1,75}$/.test(key)) stage = 'Installing ' + key;
+        const parts = [Object.hasOwn(variants, job.mode) ? variants[job.mode] : operations[job.operation]];
+        if (stage) parts.push(stage);
+        else if (job.state === 'running') parts.push('Running');
+        if (Number.isSafeInteger(job.elapsed) && job.elapsed >= 0) parts.push(job.elapsed + ' s');
+        if (job.overdue) parts.push('Overdue — still running');
+        el.textContent = (refused ? 'Your request was not started. In progress: ' : '') + parts.join(' · ');
+        el.style.color = PT.color(job.overdue || refused ? 'warning' : 'info');
+    }
+
+    function begin(operation, status, mode) {
+        const generation = ++webGeneration;
+        pause();
+        setUpdateStatus('', '');
+        showActivity(status, { operation, mode });
+        return job => {
+            if (webPending && generation === webGeneration && job.operation === operation) showActivity(status, job);
+        };
+    }
+
+    // A different tab (or an earlier page load) owns the job. Only read
+    // activity, then re-read installed versions. Never adopt its result as ours.
+    function follow(job, refused = false) {
+        const generation = ++webGeneration, deadline = Date.now() + 1250000;
+        pause();
+        loadingEl.style.display = 'none';
+        let failures = 0;
+        function watch(current) {
+            if (!current || !Object.hasOwn(operations, current.operation) ||
+                !['queued','running','restarting'].includes(current.state) || Date.now() >= deadline)
+                return renderError('Cannot confirm the current operation. Use Refresh to check again.');
+            showActivity(updateStatus, current, refused);
+            observer = setTimeout(() => {
+                PT.getJson(PT.urls.systemInfo + '?activity=1', (data, status) => {
+                    if (generation !== webGeneration) return;
+                    if (!data || data.error || !Object.hasOwn(data, 'activity')) {
+                        if ((status === 0 || status >= 500) && ++failures < 5) return watch(current);
+                        return renderError(status === 401 || status === 403 ?
+                            'Sign in again and refresh to check the operation.' : 'Operation status unavailable. Use Refresh to check again.');
                     }
-                }
+                    failures = 0;
+                    if (data.activity === null) return loadInfo(refused ? 'blocked' : current.operation);
+                    watch(data.activity);
+                }, 5000);
+            }, 1500);
+        }
+        watch(job);
+    }
+
+    function blocked(error, status) {
+        if (!error?.data?.activity) return false;
+        status.textContent = '';
+        follow(error.data.activity, true);
+        return true;
+    }
+
+    function runWebUpdate(url, params, status, expectedVersion, target) {
+        if (webPending) return;
+        const onProgress = begin(target === 'cache' ? 'clear_cache' : 'tweaker_git_update', status,
+            new URLSearchParams(params).get('force') === '1' ? 'downgrade' : null);
+        PT.restartAction({ target: target, url: url, params: params, status: status, expectedVersion: expectedVersion,
+            onProgress,
+            onFailure: function(error, uncertain) {
+                if (uncertain || blocked(error, status)) return;
+                release();
             }
         });
     }
@@ -178,9 +272,12 @@ function mount(PT) {
 
     function renderError(msg) {
         loadingEl.style.display = 'none';
-        tableEl.style.display = 'none';
-        actionsEl.style.display = 'none';
-        errorEl.textContent = msg;
+        setUpdateStatus('', '');
+        // An unsuccessful read cannot make a former offer actionable.
+        pause();
+        webPending = false;
+        refreshBtn.disabled = false;
+        errorEl.textContent = msg + (lastData ? ' Showing last known versions. Refresh before updating.' : '');
         errorEl.style.display = 'block';
     }
 
@@ -189,7 +286,7 @@ function mount(PT) {
         var podkopCell = document.getElementById('ps-info-podkop');
         var pv = data.podkop_version || 'unknown';
         var pl = data.podkop_latest_version;
-        if (data.update_available && pl && pl !== 'unknown') {
+        if (!data.checks?.podkop?.error && data.update_available && pl && pl !== 'unknown') {
             podkopCell.innerHTML = PT.escapeHtml(pv) + ' <span class="ps-ver-outdated">(Update available ' + PT.escapeHtml(pl) + ')</span>';
             updatePodkopBtn.style.display = 'inline-block';
         } else {
@@ -231,9 +328,14 @@ function mount(PT) {
 
         renderRows(data);
 
-        if (data.error) {
-            errorEl.textContent = data.error;
-            errorEl.style.display = 'block';
+        for (const [source, cell] of Object.entries({podkop:'podkop', tweaker:'tweaker', theme:'argon', engine:'engine'})) {
+            const check = data.checks?.[source];
+            if (check?.error && typeof check.last_version === 'string') {
+                const note = document.createElement('span');
+                note.textContent = ' (Last known release: ' + check.last_version + ' — stale)';
+                note.style.color = PT.color('warning');
+                document.getElementById('ps-info-' + cell).appendChild(note);
+            }
         }
     }
 
@@ -245,8 +347,8 @@ function mount(PT) {
     function renderTweakerRow(data) {
         var cell = document.getElementById('ps-info-tweaker');
         var ver = data.tweaker_version || 'unknown';
-        var latest = data.tweaker_latest || null;
-        var older = olderRepoVersion(data);
+        var latest = data.checks?.tweaker?.error ? null : data.tweaker_latest || null;
+        var older = !data.checks?.tweaker?.error && olderRepoVersion(data);
         tweakerLatest = latest;
         tweakerDigest = data.tweaker_sha256 || '';
         tweakerDownloadUrl = latest && /^[0-9a-f]{64}$/.test(tweakerDigest) ? (data.tweaker_download_url || '') : '';
@@ -291,7 +393,9 @@ function mount(PT) {
         // The backend also considers APK revisions, compat/locales and recovery.
         // Equal theme versions can still need an update; JS semver is not a gate.
         var v = PT.escapeHtml(ver);
-        if (!data.argon_theme_error && (data.argon_theme_update_available === true || resume)) {
+        if (data.checks?.theme?.error) {
+            cell.textContent = ver;
+        } else if (!data.argon_theme_error && (data.argon_theme_update_available === true || resume)) {
             var notice = (resume ? 'Resume available' : 'Update available') + (latest ? ' ' + latest : '');
             if (resume && data.argon_theme_phase) notice += '; phase: ' + data.argon_theme_phase;
             cell.innerHTML = v + ' <span class="ps-ver-outdated">(' + PT.escapeHtml(notice) + ')</span>' +
@@ -320,6 +424,10 @@ function mount(PT) {
         }
         if (row) row.style.display = '';
 
+        if (data.checks?.engine?.error) {
+            cell.textContent = e.version || 'unknown';
+            return;
+        }
         var html = PT.escapeHtml(e.version || 'unknown') +
             ' <span style="font-size:12px;color:var(--ps-muted)">(flavor: ' + PT.escapeHtml(e.flavor || 'slim') + ')</span>';
         if (e.update_available === true && e.latest_version) {
@@ -354,8 +462,7 @@ function mount(PT) {
     }
 
     function finishEngine(statusEl, text, kind) {
-        webPending = false;
-        checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = false;
+        release();
         if (statusEl) {
             statusEl.textContent = text;
             statusEl.style.color = PT.color(kind === 'ok' ? 'success' : kind === 'warn' ? 'warning' : 'error');
@@ -384,21 +491,17 @@ function mount(PT) {
         var btn = document.getElementById(target === 'rollback' ? 'ps-engine-downgrade-btn'
             : target === 'switch' ? 'ps-engine-switch-btn' : 'ps-engine-update-btn');
         var statusEl = document.getElementById('ps-engine-status');
-        webPending = true;
-        webGeneration++;
-        var generation = webGeneration;
-        checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = true;
-        if (btn) btn.disabled = true;
-        if (statusEl) { statusEl.textContent = 'Downloading and installing...'; statusEl.style.color = PT.color('info'); }
+        const progress = begin('engine_update', statusEl, target), generation = webGeneration;
 
         const expected = target === 'switch' ? e.version : ver;
         const params = new URLSearchParams({ target, version: e.version, flavor: e.flavor, arch: e.arch, expected });
         PT.postJson(PT.urls.engineUpdate, params.toString(), function(resp, error) {
             if (generation !== webGeneration) return;
             if (error) {
+                if (blocked(error, statusEl)) return;
                 finishEngine(statusEl, '', null);
                 if (statusEl) PT.setErr(statusEl, error.message, error.details);
-                if (btn && !error.unknown && !error.applied) btn.disabled = false;
+                if (btn) btn.disabled = !!(error.unknown || error.applied);
                 return;
             }
             const before = resp?.restart;
@@ -409,81 +512,93 @@ function mount(PT) {
                 !(before.previous_running === false || (before.previous_running === true &&
                     /^\d+:\d+$/.test(before.previous_instance) && before.previous_instance !== resp.instance))) {
                 finishEngine(statusEl, 'Engine update or restart not verified. Refresh to check the installed version.', 'warn');
+                if (btn) btn.disabled = true;
             } else finishEngine(statusEl, 'Engine ' + expected + ' installed and restarted.', 'ok');
-        }, 930000);
+        }, 930000, progress);
     }
 
-    function loadInfo() {
+    function installed(data) {
+        return data && !data.error && typeof data.tweaker_version === 'string' && data.tweaker_version.length > 0;
+    }
+
+    function loadInfo(after) {
         var generation = ++webGeneration;
-        checkUpdatesBtn.disabled = true;
+        pause();
+        setUpdateStatus('', '');
         loadingEl.style.display = 'block';
-        tableEl.style.display = 'none';
         errorEl.style.display = 'none';
-        actionsEl.style.display = 'none';
 
         PT.getJson(PT.urls.systemInfo, function(data, status) {
             if (generation !== webGeneration) return;
-            checkUpdatesBtn.disabled = false;
-            if (data) {
+            if (installed(data)) {
+                release();
                 renderInfo(data);
-                if (data.check_due === true) doCheckUpdates(false);
-            } else if (status === 0) {
-                renderError('Network error: failed to connect to server');
-            } else {
-                renderError('HTTP error: ' + status);
             }
+            if (data?.activity) return follow(data.activity);
+            if (!installed(data)) return renderError(status === 0 ? 'Network error: failed to connect to server.' :
+                status === 200 ? 'Invalid system information.' : 'Cannot read installed versions (HTTP ' + status + ').');
+            if (!after && data.check_due === true) return doCheckUpdates(false);
+            reportChecks(data, after === 'check_updates' && !data.check_due);
+            if (!updateStatus.textContent && after === 'blocked')
+                setUpdateStatus('Your request was not started. Review the current versions before trying again.', 'warning');
+            else if (!updateStatus.textContent && data.check_due)
+                setUpdateStatus('Release information is incomplete. Use Check for updates.', 'warning');
         });
+    }
+
+    function reportChecks(resp, force) {
+        const bits = [], problems = [], failed = [];
+        for (const [source, label] of Object.entries(sources)) {
+            const check = resp.checks?.[source];
+            if (!check && (!force || source === 'theme' && !resp.argon_theme_version ||
+                source === 'engine' && !resp.engine?.installed)) continue;
+            if (check?.error || typeof check?.update_available !== 'boolean') {
+                failed.push(label);
+                problems.push(label + ': ' + (check?.error || 'No current release facts'));
+            } else {
+                bits.push(label + ': ' + (check.resume_available ? 'resume available' :
+                    check.update_available ? 'update available' :
+                    source === 'tweaker' && olderRepoVersion(resp) ? 'newer than repo' : 'up to date'));
+            }
+        }
+        if (failed.length) {
+            const list = !bits.length && failed.length > 1 ? 'all sources' : failed.join(', ');
+            PT.setErr(updateStatus, 'Release check failed for ' + list + '. Installed versions are shown.',
+                [...problems, ...bits].join('\n'));
+        } else if (force) setUpdateStatus(bits.join('  |  '), 'success');
+        else setUpdateStatus('', '');
     }
 
     function doCheckUpdates(force) {
         if (webPending) return;
-        var generation = ++webGeneration;
-        checkUpdatesBtn.disabled = true;
-        if (force) setUpdateStatus('Checking for updates...', 'info');
+        const progress = begin('check_updates', updateStatus, force ? 'manual' : 'automatic'), generation = webGeneration;
 
         PT.postJson(PT.urls.checkUpdates, force ? 'force=1' : '', function(resp, error) {
-            // A check begun before installation must not erase its failure or
-            // unlock/replace the read-only verification UI after response loss.
             if (generation !== webGeneration) return;
-            checkUpdatesBtn.disabled = false;
-            if (error || !resp?.checks || !resp.tweaker_version) {
-                PT.setErr(updateStatus, error?.message || 'Invalid update response', error?.details);
+            if (blocked(error, updateStatus)) return;
+            if (error || !installed(resp) || !resp.checks || typeof resp.checks !== 'object' || Array.isArray(resp.checks)) {
+                renderError('Release check failed. ' + (error?.message || 'Invalid update response.'));
+                if (error?.details) PT.setErr(errorEl, errorEl.textContent, error.details);
                 return;
             }
+            release();
             renderInfo(resp);
-            if (!force) return;
-            const names = { podkop: 'Podkop', tweaker: 'Tweaker', theme: 'Argon', engine: 'Podkop Engine' };
-            const bits = [], problems = [];
-            for (const [source, label] of Object.entries(names)) {
-                const check = resp.checks[source];
-                if (!check && (source === 'theme' && !resp.argon_theme_version ||
-                    source === 'engine' && !resp.engine?.installed)) continue;
-                const failed = check?.error || typeof check?.update_available !== 'boolean';
-                if (failed) problems.push(label + ': ' + (check?.error || 'No current release facts'));
-                bits.push(label + ': ' + (failed ? 'error' : check.resume_available ? 'resume available' :
-                    check.update_available ? 'update available' :
-                    source === 'tweaker' && olderRepoVersion(resp) ? 'newer than repo' : 'up to date'));
-            }
-            if (problems.length) PT.setErr(updateStatus, bits.join('  |  '), problems.join('\n'));
-            else setUpdateStatus(bits.join('  |  '), 'success');
-        }, 220000);
+            reportChecks(resp, force);
+        }, 220000, progress);
     }
 
     function doUpdatePodkop() {
         if (webPending) return;
         if (!confirm('Back up the Podkop config and start the interactive update?\n\nFollow the prompts in the terminal, then click Refresh.')) return;
 
-        updatePodkopBtn.disabled = true;
-        setUpdateStatus('Starting terminal...', '#2196f3');
-
         const terminal = window.open('about:blank', '_blank');
-        const generation = ++webGeneration;
-        webPending = refreshBtn.disabled = checkUpdatesBtn.disabled = clearCacheBtn.disabled = true;
+        const progress = begin('update_start', updateStatus), generation = webGeneration;
         PT.postJson(PT.urls.updateStart, '', function(resp, error) {
             if (generation !== webGeneration) return;
-            webPending = refreshBtn.disabled = checkUpdatesBtn.disabled = clearCacheBtn.disabled = updatePodkopBtn.disabled = false;
+            release();
             if (!resp?.success || !/^\/pt-[0-9a-f]{32}\/$/.test(resp.path)) {
                 terminal?.close();
+                if (blocked(error, updateStatus)) return;
                 PT.setErr(updateStatus, error?.message || 'Terminal unavailable', error?.details);
                 return;
             }
@@ -495,7 +610,7 @@ function mount(PT) {
             } else {
                 updateStatus.replaceChildren(E('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open terminal'));
             }
-        }, 70000);
+        }, 70000, progress);
     }
 
     function doUpdateArgon() {
@@ -507,20 +622,15 @@ function mount(PT) {
 
         var btn = document.getElementById('ps-argon-update-btn');
         var statusEl = document.getElementById('ps-argon-status');
-        webPending = true;
-        webGeneration++;
-        checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = true;
-        if (btn) btn.disabled = true;
-        if (statusEl) { statusEl.textContent = resume ? 'Resuming...' : 'Updating...'; statusEl.style.color = PT.color('info'); }
-
         PT.runThemeJob({
             url: PT.urls.argonThemeUpdate,
             resume,
             status: statusEl,
+            onProgress: begin('argon_theme_update', statusEl, resume ? 'resume' : null),
             expectedVersion: lastData && lastData.argon_theme_latest,
             onTerminal: function(error) {
-                webPending = false;
-                checkUpdatesBtn.disabled = refreshBtn.disabled = clearCacheBtn.disabled = false;
+                if (blocked(error, statusEl)) return;
+                release();
                 if (btn) btn.disabled = !!error?.unknown;
                 if (error) {
                     if (statusEl) PT.setErr(statusEl, error.message, error.details);
@@ -553,24 +663,19 @@ function mount(PT) {
         }
         if (!confirmed) return;
 
-        var btnId = isDowngrade ? 'ps-tweaker-downgrade-btn' : 'ps-tweaker-update-btn';
         var statusEl = document.getElementById('ps-tweaker-status');
-        var btn = document.getElementById(btnId);
-        if (btn) btn.disabled = true;
-        if (statusEl) { statusEl.textContent = 'Downloading...'; statusEl.style.color = PT.color('info'); }
 
         var params = 'download_url=' + encodeURIComponent(tweakerDownloadUrl) + '&expected=' + encodeURIComponent(tweakerLatest) +
             '&digest=' + tweakerDigest;
         if (isDowngrade) params += '&force=1';
 
-        runWebUpdate(PT.urls.tweakerUpdate, params, statusEl, btn, tweakerLatest, 'tweaker');
+        runWebUpdate(PT.urls.tweakerUpdate, params, statusEl, tweakerLatest, 'tweaker');
     }
 
     clearCacheBtn.addEventListener('click', function() {
+        if (webPending) return;
         if (!confirm('Clear the LuCI menu and release check caches and restart the web interface?\n\nThe page reloads after verification.')) return;
-        clearCacheBtn.disabled = true;
-        setUpdateStatus('Clearing cache, restarting...', '#2196f3');
-        runWebUpdate(PT.urls.clearCache, '', updateStatus, clearCacheBtn, null, 'cache');
+        runWebUpdate(PT.urls.clearCache, '', updateStatus, null, 'cache');
     });
 
     updatePodkopBtn.addEventListener('click', doUpdatePodkop);

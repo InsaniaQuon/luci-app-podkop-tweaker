@@ -48,8 +48,8 @@ function discover(facts, proxy) {
 	const result = { latest };
 	try {
 		const atom = net.fetch(`https://github.com/${pkg.engine}/releases.atom`,
-			{ secure: true, proxy, seconds: 20, limit: 1048576 });
-		const older = previous(assert(atom.data, 'Cannot fetch engine history'), facts.version);
+			{ secure: true, release:true, proxy, seconds: 20, limit: 1048576 });
+		const older = previous(assert(atom.data, atom.error ?? 'Cannot fetch engine history'), facts.version);
 		if (older) result.rollback = asset(pkg.github(pkg.engine, older, proxy), facts);
 	} catch (e) { result.rollback_error = e.message; }
 	return result;
@@ -90,7 +90,7 @@ function verify(expected, restart) {
 	return result;
 }
 
-function apply(params) {
+function apply(params, progress) {
 	const which = params.target, facts = installed(builds.binary(), pkg.inventory());
 	assert(facts.installed && !facts.error && params.version === facts.version && params.flavor === facts.flavor &&
 		params.arch === facts.arch && which in ['latest','rollback','switch'], 'Engine inventory changed; refresh');
@@ -102,6 +102,7 @@ function apply(params) {
 	assert(expected.version === params.expected, 'Release changed; repeat the check');
 	return io.temporary('/tmp', dir => {
 		const file = dir + '/engine.apk';
+		if (progress) progress('download');
 		net.download(file, desc, proxy);
 		return io.locked('podkop', () => {
 			const now = installed(builds.binary(), pkg.inventory());
@@ -110,11 +111,14 @@ function apply(params) {
 			net.verify(file, desc);
 			const cmd = ['apk','add','--allow-untrusted',file];
 			if (which === 'switch') push(cmd, '!' + name(facts.flavor));
+			if (progress) progress('install');
 			const apk = io.exec(cmd, 120, 524288);
 			if (!apk.success) return { error: 'APK installation failed or unconfirmed', details: apk.details,
 				unknown: true, command_exit_code: apk.code };
 			try {
+				if (progress) progress('restart');
 				const restart = service.restart('podkop');
+				if (progress) progress('verify');
 				if (!restart.success) return { ...restart, applied: true, restart };
 				const checked = verify(expected, restart);
 				if (checked.success) return { ...checked, applied: true, restart };

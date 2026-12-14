@@ -1,12 +1,12 @@
 'use strict';
 // The worker resolves operations from local code only, never from a caller-supplied path.
 return {
-	apply_update: { lane:'web', timeout:360, run:p => require('pt.update').apply(p,false) },
-	tweaker_git_update: { lane:'web', timeout:480, run:p => require('pt.update').apply(p,true) },
-	argon_theme_update: { lane:'web', timeout:1200, run:p => require('pt.theme').apply(p) },
+	apply_update: { lane:'web', timeout:360, run:(p,id,progress) => require('pt.update').apply(p,false,progress) },
+	tweaker_git_update: { lane:'web', timeout:480, run:(p,id,progress) => require('pt.update').apply(p,true,progress) },
+	argon_theme_update: { lane:'web', timeout:1200, run:(p,id,progress) => require('pt.theme').apply(p,progress) },
 	clear_cache: { lane:'web', timeout:60, run:p => require('pt.web').flush(p) },
-	check_updates: { lane: 'releases', timeout: 210, run: p => require('pt.system').check(p) },
-	engine_update: { lane: 'packages', timeout: 920, run: p => require('pt.engine').apply(p) },
+	check_updates: { lane: 'releases', timeout: 210, run: (p,id,progress) => require('pt.system').check(p,progress) },
+	engine_update: { lane: 'packages', timeout: 920, run: (p,id,progress) => require('pt.engine').apply(p,progress) },
 	update_start: { lane: 'packages', timeout: 65, run: () => require('pt.system').terminal() },
 	diag_dns: { lane: 'diagnostics', timeout: 150, run: () => require('pt.diagnostics').dns() },
 	diag_proxy: { lane: 'diagnostics', timeout: 15, run: () => require('pt.diagnostics').proxy() },

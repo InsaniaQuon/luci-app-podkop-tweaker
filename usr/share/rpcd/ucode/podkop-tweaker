@@ -16,7 +16,8 @@ return {
 				const job = require('pt.jobs').status(op.lane, p.id, p.operation);
 				if (job.error) return job;
 				// Keep large results and exact JSON nulls/numeric values on the HTTP adapter.
-				return { id: job.id, operation: job.operation, state: job.state, unknown: !!job.unknown };
+				return { id: job.id, operation: job.operation, state: job.state, unknown: !!job.unknown,
+					mode:job.mode, phase:job.phase, elapsed:job.elapsed, overdue:!!job.overdue };
 			}
 		}
 	}

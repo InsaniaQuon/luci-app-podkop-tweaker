@@ -94,6 +94,7 @@ function save(ctx, phase) {
 	assert(length(raw) <= 131072);
 	io.publish(state,raw,ctx.raw);
 	ctx.raw = raw;
+	if (ctx.progress) ctx.progress(phase);
 }
 
 function integratedTheme(plan) {
@@ -190,7 +191,8 @@ function finish(ctx, id) {
 	const r = io.exec(['/etc/init.d/rpcd','reload'],15);
 	if (!r.success) { ctx.details = r.details; die('Cannot reload rpcd'); }
 	save(ctx,'cache');
-	web.clear();
+	// Only the Argon package scope changed. Keep unrelated release checks.
+	web.clear(true);
 	save(ctx,'restart');
 	assert(ctx.raw === io.read(state,131072));
 	const queued = web.queue(id,'theme',plan.release.version);
@@ -198,7 +200,7 @@ function finish(ctx, id) {
 	return queued;
 }
 
-function apply(p) {
+function apply(p, progress) {
 	const sys = require('pt.system'), scope = sys.scope(), now = scope.items;
 	const apk = io.exec(['apk','--version'],5,4096);
 	const os = match(io.read('/etc/openwrt_release',8192),/DISTRIB_RELEASE=['"]([0-9.]+)['"]/);
@@ -214,6 +216,8 @@ function apply(p) {
 	}
 	const plan = ctx.plan;
 	assert(p.expected === plan.release.version, 'Theme target changed; refresh');
+	ctx.progress = progress;
+	if (progress) progress('download');
 	try {
 		return io.temporary('/tmp',dir => {
 			const files = {};

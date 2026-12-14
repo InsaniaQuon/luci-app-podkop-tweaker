@@ -9,12 +9,27 @@ function command(url, opts) {
 		'--proto',protocols,'--proto-redir',protocols,'-A',opts.agent ?? 'PodkopTweaker'];
 	if (opts.proxy) push(argv, '--proxy', opts.proxy, '--noproxy', '');
 	else push(argv, '--noproxy', '*');
+	// Only release lookups opt in. Keep successful signed bytes exact and
+	// never include raw response bodies, headers or URLs in diagnostics.
+	if (opts.release) push(argv, '--write-out', '%{onerror}PT_HTTP:%{http_code}:%header{x-ratelimit-remaining}');
 	return argv;
+}
+
+function releaseError(result) {
+	const http = result.code === 22 ? match(result.details ?? '', /^PT_HTTP:([45][0-9]{2}):([0-9]*)$/) : null;
+	if (http) {
+		const limited = http[1] === '429' || (http[1] === '403' && http[2] === '0');
+		return (limited ? 'GitHub rate limit reached' : 'GitHub request failed') + ` (HTTP ${http[1]})`;
+	}
+	const reason = { '5':'Proxy DNS failure', '6':'DNS failure', '7':'Connection failed',
+		'28':'Request timed out', '35':'TLS connection failed', '60':'TLS certificate verification failed' };
+	return (reason[''+result.code] ?? 'Download failed') + ` (curl ${result.code ?? 'unknown'})`;
 }
 
 function fetch(url, opts) {
 	const result = io.exec([...command(url, opts), '--', url], opts.seconds + 2, opts.limit);
-	if (!result.success) return { error: 'Download failed', code: result.code, unknown: result.unknown };
+	if (!result.success) return { error: opts.release ? releaseError(result) : 'Download failed',
+		code: result.code, unknown: result.unknown };
 	return { data: result.output };
 }
 

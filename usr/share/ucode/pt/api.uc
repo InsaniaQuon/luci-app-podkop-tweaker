@@ -32,9 +32,15 @@ methods.outbound_policy_repair = { post: true, run: () => require('pt.hook').ins
 methods.outbound_policy_apply = { post: true, run: p => require('pt.outbound').apply(p) };
 methods.stubby_chain_info = { run: () => require('pt.diagnostics').chain() };
 methods.diag_dns_context = { run: () => require('pt.diagnostics').context() };
-methods.system_info = { run: () => require('pt.system').view() };
-methods.restart_status = { run:p => require('pt.web').status(p.id) };
 const jobs = require('pt.jobs'), operations = require('pt.operations');
+methods.system_info = { run: p => {
+	const activity = jobs.activity();
+	// A returning tab can follow the existing operation without running APK
+	// queries during package replacement or offering Resume mid-install.
+	if (p?.activity === '1' || (activity && activity.operation !== 'check_updates')) return { activity };
+	return { ...require('pt.system').view(), activity };
+} };
+methods.restart_status = { run:p => require('pt.web').status(p.id) };
 function register(name, op) {
 	methods[name] = { post: true, run: p => {
 		if (op.lane == 'web') assert(jobs.valid(p.restart_id) && p.job_id === p.restart_id, 'Invalid restart ID');

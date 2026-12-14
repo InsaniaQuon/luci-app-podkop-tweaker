@@ -32,6 +32,7 @@ assert(!io.stat(shared) && io.locked('singbox',() => true));
 const id = io.randomID(), input = { text:'fixture-only' };
 let launches = 0, runs = 0;
 const http = require('pt.api').job_status.run;
+const systemInfo = require('pt.api').system_info.run;
 const rpc = loadfile('usr/share/rpcd/ucode/podkop-tweaker')()['luci.podkopTweaker'].job.call;
 const lookup = { operation:'clear_cache', id };
 const submit = key => jobs.admit('web',key,lookup.operation,input,() => { launches++; return false; });
@@ -74,11 +75,48 @@ assert(jobs.work('web',failed,ops).result.unknown && !jobs.active('web'));
 reject(() => jobs.admit('web',io.randomID(),'flush',{large:check.bytes(1048576)},() => true),'input too large');
 assert(!length(fs.glob(root+'/request-*')));
 
+// A returning page and a rejected submission get only a display summary.
+// The real status endpoints still correlate both fields during a live job.
+const releases = io.randomID(), op = 'check_updates', args = {operation:op,id:releases};
+const overview = () => systemInfo({activity:'1'}).activity;
+assert(jobs.admit('releases',releases,op,{force:'1',text:'private fixture'},() => true).accepted);
+assert(overview().state === 'queued' && overview().mode === 'manual');
+const operations = { check_updates:{lane:'releases',timeout:210,run:(p,key,progress) => {
+	progress('theme');
+	const live = overview();
+	assert(live.phase === 'theme' && live.state === 'running' && live.elapsed >= 0);
+	for (let name in keys(live)) assert(name in ['phase','mode','elapsed','overdue','operation','state']);
+	assert(index(io.stringify(live),'private fixture') < 0 && key === releases);
+	for (let reply in [http(args),rpc({args})])
+		assert(reply.phase === 'theme' && reply.elapsed >= 0 && reply.id === key && reply.operation === op);
+	for (let lane, operation in {web:'argon_theme_update',packages:'engine_update',releases:op}) {
+		const busy = jobs.admit(lane,io.randomID(),operation,{},() => die('Launched duplicate job'));
+		assert(busy.error && busy.activity.operation === op && busy.activity.phase === 'theme' && !busy.activity.id);
+	}
+	progress('private fixture');
+	assert(overview().phase == null);
+	return {success:true};
+} } };
+assert(jobs.work('releases',releases,operations).result.success && overview() == null);
+const install = io.randomID();
+assert(jobs.admit('web',install,'argon_theme_update',{resume:'1'},() => true).accepted);
+const returning = systemInfo({});
+assert(length(returning) === 1 && returning.activity.mode === 'resume' && !returning.activity.id);
+assert(jobs.admit('releases',io.randomID(),op,{},() => false).activity.operation === 'argon_theme_update');
+assert(jobs.work('web',install,{argon_theme_update:{lane:'web',timeout:1200,run:() => ({success:true})}}).result.success);
+
 // A restart result is ID- and generation-scoped, even on an equal-version reinstall.
 const version = require('pt.version'), proof = state+'/update.json', restart = root+'/restart.json';
 const job = {id,created:time(),target:'tweaker',expected_version:version.version,revision:version.revision,
 	before:'42:100',state:'applied',command_exit_code:0};
 io.exclusive(restart,io.stringify(job));
+for (let state in ['queued','restarting']) {
+	io.publish(restart,io.stringify({...job,state,target:'theme'}),io.read(restart,8192));
+	assert(overview().operation === 'luci_restart' && overview().phase === 'theme' && !overview().id);
+	assert(jobs.admit('releases',io.randomID(),op,{},() => false).activity.state === state);
+}
+io.publish(restart,io.stringify(job),io.read(restart,8192));
+assert(overview() == null);
 svc.status = () => ({instance:'42:101'});
 assert(web.status(io.randomID()).unknown && web.status(id).ready === false);
 io.exclusive(proof,io.stringify({id:next,state:'verified'}));

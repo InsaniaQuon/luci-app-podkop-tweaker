@@ -74,8 +74,8 @@ function verifyManifest(next) {
 
 function release(proxy, includeClassic) {
 	function get(url,limit) {
-		const result = net.fetch(url,{proxy,secure:true,seconds:20,limit});
-		return assert(result.data,'Cannot download Tweaker release metadata');
+		const result = net.fetch(url,{proxy,secure:true,release:true,seconds:20,limit});
+		return assert(result.data,result.error ?? 'Cannot download Tweaker release metadata');
 	}
 	const rows = io.decode(get(`https://api.github.com/repos/${repo}/releases?per_page=5`,262144));
 	const version = latest(rows,includeClassic);

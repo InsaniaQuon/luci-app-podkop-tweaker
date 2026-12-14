@@ -40,6 +40,16 @@ function denied(code, name, opt) {
 }
 
 const encoded = 'token=test%2Btoken&action=enable', toggle = 'podkop_autostart_toggle';
+const observe = {verb:'GET',query:'activity=1',acl:read};
+denied(403,'system_info',{...observe,session:''});
+const idle = send('system_info',observe);
+assert(length(idle.data) === 1 && exists(idle.data,'activity') && idle.data.activity == null);
+const jobs = require('pt.jobs'), key = io.randomID();
+assert(jobs.admit('releases',key,'check_updates',{force:'1'},() => true).accepted);
+const busy = send('system_info',observe);
+assert(busy.data.activity.operation === 'check_updates' && busy.data.activity.mode === 'manual' &&
+	busy.data.activity.state === 'queued' && index(busy.raw,key) < 0);
+assert(jobs.work('releases',key,{check_updates:{lane:'releases',timeout:210,run:() => ({success:true})}}).result.success);
 for (let name, route in api) {
 	if (!route.post) continue;
 	denied(403,name,{ acl:read,body:encoded });

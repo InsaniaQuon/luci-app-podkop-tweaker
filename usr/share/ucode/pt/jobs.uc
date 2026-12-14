@@ -4,6 +4,7 @@ const io = require('pt.io');
 const root = '/tmp/pt-v5';
 const maxState = 1048576;
 const queuedSeconds = 30;
+const systemLanes = ['web','packages','releases'];
 
 function valid(id) {
 	return type(id) == 'string' && length(id) == 32 && !!match(id, /^[0-9a-f]+$/);
@@ -39,14 +40,48 @@ function update(slot, job) {
 	return job;
 }
 
+function active(lane) { return observe(load(lane).job)?.state in ['queued','running']; }
+
+// Derive a fixed label at admission, without retaining any request fields.
+function mode(operation, input) {
+	if (operation === 'check_updates') return input.force === '1' ? 'manual' : 'automatic';
+	if (operation === 'engine_update' && input.target in ['rollback','switch']) return input.target;
+	if (operation === 'argon_theme_update' && input.resume === '1') return 'resume';
+	if (operation === 'apply_update' && input.reinstall === '1') return 'reinstall';
+	if (operation === 'tweaker_git_update' && input.force === '1') return 'downgrade';
+	return null;
+}
+
+// Discovery is not a job lookup. Never project IDs, requests, history or
+// results. Those reads still require the exact operation and ID in status().
+function summary(job) {
+	if (!(job?.lane in systemLanes) || !(job.state in ['queued','running']) ||
+		require('pt.operations')[job.operation]?.lane !== job.lane) return null;
+	const phase = job.phase;
+	const known = phase in ['podkop','engine','theme','tweaker','download','backup','install',
+		'verify','config','css','rpcd','cache','restart'] ||
+		(job.operation === 'argon_theme_update' && type(phase) === 'string' && require('pt.packages').owns(phase));
+	return { operation:job.operation, state:job.state, elapsed:max(0,time()-job.created),
+		mode:job.mode in ['manual','automatic','rollback','switch','resume','reinstall','downgrade'] ? job.mode : null,
+		phase:known ? phase : null, overdue:!!job.overdue };
+}
+
+function activity() {
+	for (let lane in systemLanes) {
+		const job = observe(load(lane).job);
+		if (job?.state in ['queued','running'])
+			return assert(summary(job), 'Unrecognized system operation');
+	}
+	return require('pt.web').activity();
+}
+
 function status(lane, id, operation) {
 	const job = load(lane).job;
 	if (!valid(id) || job?.id !== id || type(operation) !== 'string' || job.operation !== operation)
 		return { error: 'No matching job', unknown: true };
-	return observe(job);
+	const current = observe(job), live = summary(current);
+	return live ? { ...current, ...live } : current;
 }
-
-function active(lane) { return observe(load(lane).job)?.state in ['queued','running']; }
 
 function admit(lane, id, operation, input, launch) {
 	assert(valid(id), 'Invalid job ID');
@@ -54,9 +89,12 @@ function admit(lane, id, operation, input, launch) {
 		const slot = load(lane);
 		const last = observe(slot.job);
 		if (last?.id === id || id in last?.recent) return { error: 'Already submitted', id };
-		if (last?.state in ['running','queued']) return { error: 'Job in progress' };
-		if (lane in ['web','packages'] && (active(lane == 'web' ? 'packages' : 'web') || require('pt.web').holding()))
-			return { error:'Web or package operation in progress' };
+		// A check reads installed packages and writes the caches invalidated
+		// by updates. Reserve these operations together across LuCI tabs.
+		if (lane in systemLanes) {
+			const current = activity();
+			if (current) return { error:'System operation in progress', activity:current };
+		} else if (last?.state in ['running','queued']) return { error: 'Job in progress' };
 		if (last?.unknown) {
 			const stale = `${root}/request-${last.id}`;
 			if (io.stat(stale)) assert(fs.unlink(stale));
@@ -67,7 +105,7 @@ function admit(lane, id, operation, input, launch) {
 		io.exclusive(path, raw);
 		let next;
 		try {
-			next = update(slot, { id, operation, lane, state: 'queued', created: time(),
+			next = update(slot, { id, operation, lane, state: 'queued', created: time(), mode:mode(operation,input),
 				recent: last ? slice([last.id, ...(last.recent ?? [])], 0, 32) : [] });
 		} catch (e) {
 			fs.unlink(path);
@@ -99,7 +137,19 @@ function work(lane, id, operations) {
 		const path = `${root}/request-${id}`;
 		const raw = io.read(path, maxState);
 		assert(fs.unlink(path));
-		const run = () => operations[claimed.operation].run(io.decode(raw), id);
+		// Only the claimed worker can change its running record. Compare the
+		// exact prior bytes; never take admit inside a package or CSS lock.
+		// Progress is advisory and must not interrupt an installation.
+		let prior = io.stringify(claimed);
+		const progress = phase => {
+			if (!prior) return;
+			try {
+				const next = io.stringify({ ...claimed, phase });
+				io.publish(`${root}/job-${lane}.json`,next,prior);
+				prior = next;
+			} catch (e) { prior = null; }
+		};
+		const run = () => operations[claimed.operation].run(io.decode(raw), id, progress);
 		// Native updates acquire the exclusive guard after download. Other
 		// workers hold its shared side for the entire mutation, not just admission.
 		result = claimed.operation in ['apply_update','tweaker_git_update'] ? run() : io.writer(run);
@@ -116,4 +166,4 @@ function work(lane, id, operations) {
 	});
 }
 
-return { valid, status, admit, work, observe, active };
+return { valid, status, admit, work, observe, active, activity };

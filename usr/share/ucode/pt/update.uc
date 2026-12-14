@@ -68,10 +68,12 @@ function obtain(p,git) {
 	});
 }
 
-function apply(p,git) {
+function apply(p,git,progress) {
+	if (progress) progress(git ? 'download' : 'verify');
 	let next;
 	try { next = obtain(p,git); }
 	catch (e) { return { error:'Cannot validate update', details:e.message }; }
+	if (progress) progress('install');
 	const result = install.run(next,p.restart_id);
 	if (result.success && !git && io.sha256(io.read(path,archive.limit,true) ?? '') === p.digest) fs.unlink(path);
 	return result;

@@ -4,7 +4,7 @@
 // Keep the request ID across a lost ACK. A read may be repeated; a POST never is.
 function install(PT, operations) {
 	const submit = PT.postJson;
-	PT.postJson = function(url, params, cb, timeout) {
+	PT.postJson = function(url, params, cb, timeout, progress) {
 		const operation = url.split('/').pop();
 		if (!operations.includes(operation)) return submit(url, params, cb, timeout);
 		const id = typeof params === 'string' && new URLSearchParams(params).get('restart_id') || PT.newOperationId();
@@ -25,14 +25,19 @@ function install(PT, operations) {
 		function uncertain(message) {
 			finish(null, { kind: 'transport', message, unknown: true, job_id: id }, null);
 		}
+		function pending(job) {
+			if (job?.id !== id || job.operation !== operation || job.unknown ||
+				!['queued','running'].includes(job.state)) return false;
+			if (progress) progress(job);
+			timer = setTimeout(read, 500);
+			return true;
+		}
 		function read() {
 			if (ended) return;
 			if (!PT.jobState) return result();
 			PT.jobState(operation, id).then(job => {
 				if (ended) return;
-				if (job?.id === id && job.operation === operation && !job.unknown &&
-					['queued', 'running'].includes(job.state)) timer = setTimeout(read, 500);
-				else result();
+				if (!pending(job)) result();
 			}, result);
 		}
 		function result() {
@@ -52,7 +57,8 @@ function install(PT, operations) {
 						}
 						return finish(data, null, { status });
 					}
-					if (job.unknown || !['queued', 'running'].includes(job.state)) return uncertain('Job interrupted or overdue');
+					if (pending(job)) return;
+					return uncertain('Job interrupted or overdue');
 				} else if (status === 403 || status === 401) return uncertain('Login required to verify the result');
 				timer = setTimeout(read, 500);
 			}, Math.min(5000, left));

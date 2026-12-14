@@ -359,7 +359,7 @@ function initialize(PT) {
 			if (resp.success !== true || resp.restart_id !== id) { verify(); return; }
 			if (!cfg.expectedVersion) cfg.expectedVersion = resp.new_version;
 			verify();
-		}, cfg.target === 'theme' ? 1210000 : 300000);
+		}, cfg.target === 'theme' ? 1210000 : 300000, cfg.onProgress);
 		return id;
 	};
 

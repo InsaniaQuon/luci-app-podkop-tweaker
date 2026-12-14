@@ -23,7 +23,7 @@ import { mount } from './view.mjs';
 
 for (const downgrade of [false, true]) {
     let confirmed = false;
-    const { get, post, el, requests, redirects, PT, finishJob, posts } = await mount('system-info',{confirm:() => confirmed});
+    const { get, post, el, requests, redirects, PT, posts } = await mount('system-info',{confirm:() => confirmed});
     const target = downgrade ? '5.0.0' : '5.10.0';
     const offer = {
         tweaker_version: '5.9.9', tweaker_latest: target,
@@ -41,6 +41,15 @@ for (const downgrade of [false, true]) {
     el('check-updates').click();
     const stale = post('check_updates');
     confirmed = true;
+    el(action).click();
+    assert.deepEqual(posts,['check_updates'],'a running release check reserves the installation controls');
+    const check = {id:stale.form.get('job_id'),operation:stale.action};
+    stale.reply(check);
+    await Promise.resolve();
+    const response = get('job_status');
+    response.reply({...check,state:'completed',result:{...offer,checks:{
+        podkop:{update_available:false},tweaker:{update_available:!downgrade}
+    }}});
     el(action).click();
     el(action).click();
     const apply = post('tweaker_git_update'), id = apply.form.get('restart_id');
@@ -61,7 +70,7 @@ for (const downgrade of [false, true]) {
         return xhr;
     };
     verify().reply('',403);
-    await finishJob(stale,{ ...offer, tweaker_latest: '5.99.0', checks: {} });
+    response.reply({...check,state:'completed',result:{...offer,tweaker_latest:'5.99.0',checks:{}}});
     assert.equal(el(action).disabled, true);
     assert.equal(el('refresh-info').disabled, true);
     assert.equal(redirects.length, 0);
@@ -78,7 +87,7 @@ for (const downgrade of [false, true]) {
 {
     const {get,post,el,finishJob,posts,redirects} = await mount('system-info',{info:{showArgon:false}});
     const version = '3.2.1-r2';
-    get('system_info').reply({argon_theme_version:version,argon_theme_latest:version,argon_theme_update_available:true});
+    get('system_info').reply({tweaker_version:'5.0.0',argon_theme_version:version,argon_theme_latest:version,argon_theme_update_available:true});
     const button = el('argon-update-btn');
     button.click();
     const first = post('argon_theme_update');
@@ -100,7 +109,7 @@ for (const downgrade of [false, true]) {
 for (const verified of [false,true]) {
     const {get,post,el,finishJob,requests,posts} = await mount('system-info');
     const version = '1.14.6-pdk-r30';
-    get('system_info').reply({engine:{installed:true,version,arch:'test',flavor:'full',rollback_version:'1.14.6-pdk-r29'},
+    get('system_info').reply({tweaker_version:'5.0.0',engine:{installed:true,version,arch:'test',flavor:'full',rollback_version:'1.14.6-pdk-r29'},
         sing_box_tags:'podkop_slim,podkop_full',sing_box_features:'one,two'});
     assert.match(el('info-singbox').textContent,/engine, full/);
     assert.equal(el('info-sb-features').textContent,'one, two');
