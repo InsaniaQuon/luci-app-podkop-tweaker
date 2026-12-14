@@ -96,7 +96,7 @@ function markup(info, html) {
                 <li><strong>In progress:</strong> Return to this page to see the current operation, stage and elapsed time. The page follows an existing operation without starting it again.</li>
                 <li><strong>Podkop:</strong> Backs up the config and starts the interactive installer in a terminal (ttyd). Click Refresh when it finishes.</li>
                 <li><strong>Podkop Tweaker:</strong> Update from Git verifies the signed release information and archive. The page reloads after verification. If prompted, sign in again and use Retry verification.</li>
-                <li><strong>Argon Theme:</strong> Updates the theme and installed companion packages, checks settings and reapplies saved typography. Use Resume to continue a saved update.</li>
+                <li><strong>Argon Theme:</strong> Updates Argon 3.0.0 or later and installed translations, checks settings and reapplies saved typography. Use Resume to continue a saved update.</li>
                 <li><strong>Podkop Engine:</strong> Update or downgrade to the version shown, or switch between slim and full at the same version. Tweaker verifies the package SHA-256 before installation. Restarting Podkop interrupts proxy connections.</li>
                 <li><strong>Clear LuCI Cache:</strong> Clears the LuCI menu and release check caches, then restarts the web interface.</li>
             </ul>
@@ -390,7 +390,7 @@ function mount(PT) {
         }
         if (row) row.style.display = '';
 
-        // The backend also considers APK revisions, compat/locales and recovery.
+        // The backend also considers APK revisions, translations and recovery.
         // Equal theme versions can still need an update; JS semver is not a gate.
         var v = PT.escapeHtml(ver);
         if (data.checks?.theme?.error) {
@@ -550,7 +550,7 @@ function mount(PT) {
         const bits = [], problems = [], failed = [];
         for (const [source, label] of Object.entries(sources)) {
             const check = resp.checks?.[source];
-            if (!check && (!force || source === 'theme' && !resp.argon_theme_version ||
+            if (!check && (!force || source === 'theme' && (!resp.argon_theme_version || resp.argon_theme_error) ||
                 source === 'engine' && !resp.engine?.installed)) continue;
             if (check?.error || typeof check?.update_available !== 'boolean') {
                 failed.push(label);
@@ -617,7 +617,7 @@ function mount(PT) {
         if (webPending || !lastData || lastData.argon_theme_error ||
             !(lastData.argon_theme_update_available === true || lastData.argon_theme_resume_available === true)) return;
         var resume = lastData.argon_theme_resume_available === true;
-        if (!confirm((resume ? 'Resume the saved Argon theme update?' : 'Update the Argon theme and its installed companion packages?') +
+        if (!confirm((resume ? 'Resume the saved Argon theme update?' : 'Update Argon and its installed translations?') +
             '\n\nThe update runs in the background, checks your settings and reapplies saved typography. LuCI restarts on completion. The page reloads after verification.')) return;
 
         var btn = document.getElementById('ps-argon-update-btn');

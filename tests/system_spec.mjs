@@ -83,6 +83,21 @@ for (const kind of ['check','install','conflict']) {
     assert.deepEqual(f.posts,[]);
 }
 
+// An unsupported local installation disables only Argon's action. No
+// release lookup was attempted for it, even on a manual refresh.
+{
+    const f = await mount('system-info');
+    f.get('system_info').reply(offer);
+    f.el('check-updates').click();
+    const {theme:unused,...others} = checks;
+    await f.finishJob(f.post('check_updates'),{...versions,argon_theme_version:'2.4.8-r1',
+        argon_theme_error:'Theme updates require Argon 3.0.0 or later',checks:others});
+    assert.match(f.el('info-argon').textContent,/2\.4\.8-r1 .*3\.0\.0/);
+    assert(!f.el('info-argon').querySelector('.btn'));
+    assert.doesNotMatch(f.el('update-status').textContent,/failed|Argon/);
+    assert.deepEqual(f.posts,['check_updates']);
+}
+
 // The header describes a release failure, not a failed installation. Stale
 // labels cannot authorize any action, even alongside a conflicting old offer.
 {

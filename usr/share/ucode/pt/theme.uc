@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 const io = require('pt.io'), config = require('pt.config'), edit = require('pt.edit'), argon = require('pt.argon');
 const pkg = require('pt.packages'), builds = require('pt.builds'), net = require('pt.net'), web = require('pt.web');
-const path = '/etc/config/argon', handoff = '/etc/argon-config-migration/argon';
+const path = '/etc/config/argon';
 const state = '/etc/podkop-tweaker-argon-update.json', backup = '/etc/podkop-tweaker-argon.backup';
 const defaults = { login_style:'classic', primary:'#5e72e4', dark_primary:'#483d8b', blur:'10', blur_dark:'10',
 	transparency:'0.5', transparency_dark:'0.5', mode:'normal', online_wallpaper:'none' };
@@ -20,18 +20,25 @@ function snapshot(raw) {
 	return rows;
 }
 
-function expected(raw, integrated) {
+// Only the theme APK runs Argon's UCI defaults. Translation updates must
+// preserve the original configuration without filling in missing options.
+function expected(raw, version) {
 	const rows = snapshot(raw);
-	if (!integrated) return rows;
 	let global = filter(rows,r => r.kind == 'global')[0];
 	if (!global) {
 		global = { kind:'global', name:null, options:{} };
 		push(rows,global);
 	}
 	const o = global.options;
-	if (o.bing_background) {
-		o.online_wallpaper ??= o.bing_background == '1' ? 'bing' : 'none';
-		delete o.bing_background;
+	// Argon 3.2 isolates the provider key used by 3.0/3.1. Match its
+	// uci-defaults rename without replacing an existing destination.
+	if (o.use_api_key != null && builds.compare(version,'3.2.0-r0') >= 0) {
+		const key = match(o.online_wallpaper ?? '',/^unsplash(_|$)/) && o.unsplash_api_key == null
+			? 'unsplash_api_key' : 'legacy_wallpaper_api_key';
+		if (o[key] == null) {
+			o[key] = o.use_api_key;
+			delete o.use_api_key;
+		}
 	}
 	o.dark_primary_mode ??= o.dark_primary ? 'custom' : 'auto';
 	o.dark_glass_mode ??= ((o.blur_dark || o.blur || '10') !== (o.blur || '10') ||
@@ -40,9 +47,8 @@ function expected(raw, integrated) {
 	return rows;
 }
 
-function verify(rows, raw, integrated) {
+function verify(rows, raw) {
 	const actual = snapshot(raw), counts = {};
-	let first = true;
 	for (let row in rows) {
 		const ofType = filter(actual, a => a.kind === row.kind), n = counts[row.kind] ?? 0;
 		counts[row.kind] = n+1;
@@ -50,11 +56,6 @@ function verify(rows, raw, integrated) {
 		assert(found, 'Missing Argon section: ' + row.kind);
 		for (let key, value in row.options)
 			assert(edit.equal(found.options[key],value), `Argon setting changed: ${row.kind}.${key}`);
-		if (first && row.kind == 'global') {
-			if (integrated && row.options.bing_background == null)
-				assert(found.options.bing_background == null, 'Incomplete wallpaper migration');
-			first = false;
-		}
 	}
 }
 
@@ -97,25 +98,13 @@ function save(ctx, phase) {
 	if (ctx.progress) ctx.progress(phase);
 }
 
-function integratedTheme(plan) {
-	return pkg.theme in plan.steps && builds.parts(plan.release.version)[0] >= 3;
-}
-
 function start(ctx) {
 	config.settled('argon');
-	const live = io.read(path,config.UCI_MAX,true), old = io.read(handoff,config.UCI_MAX,true);
 	if (ctx.raw != null) {
-		assert(old == null || old === ctx.original, 'Argon handoff changed');
-		// After the theme step the handoff can still contain the original,
-		// while the live file already has the verified integrated layout.
-		if (old != null && live != null && live !== old) {
-			assert(integratedTheme(ctx.plan), 'Conflicting Argon migration backup');
-			verify(expected(ctx.original,true),live,true);
-		}
+		assert(io.read(backup,config.UCI_MAX) === (ctx.original ?? ''), 'Saved original changed');
 		return;
 	}
-	assert(old == null || live == null || live === old, 'Conflicting Argon migration backup');
-	ctx.original = live ?? old;
+	ctx.original = io.read(path,config.UCI_MAX,true);
 	snapshot(ctx.original);
 	const bytes = ctx.original ?? '';
 	ctx.plan.existed = ctx.original != null;
@@ -127,12 +116,18 @@ function start(ctx) {
 
 function checkStep(plan, i, current) {
 	const name = plan.steps[i], item = current[name], target = plan.release.version;
+	const version = pkg.themeSource(current);
+	if (name !== pkg.theme && (plan.done || !(pkg.theme in plan.steps)))
+		assert(version === target && current[pkg.theme].healthy, 'Theme changed during translation update');
 	if (item?.version === target) {
 		assert(item.healthy, `Repair incomplete APK installation before resuming: ${name}`);
 		return false;
 	}
-	assert(i >= plan.done && (item?.version === plan.before[name].version || (!item && name == pkg.compat)),
+	assert(i >= plan.done && item && item.version === plan.before[name].version,
 		'Package changed during recovery: ' + name);
+	// The upstream installer would copy a leftover file over the live UCI.
+	if (name === pkg.theme) assert(!io.stat('/etc/argon-config-migration/argon'),
+		'Unresolved Argon configuration backup; review before updating');
 	return true;
 }
 
@@ -142,15 +137,8 @@ function install(ctx, files) {
 		const now = pkg.inventory();
 		if (checkStep(plan,i,now)) {
 			config.settled('argon');
-			if (name in [pkg.theme,pkg.compat]) {
-				const live = io.read(path,config.UCI_MAX,true), old = io.read(handoff,config.UCI_MAX,true);
-				assert((live == null || live === ctx.original) && (old == null || old === ctx.original),
-					'Conflicting Argon configuration or migration handoff');
-				if (name == pkg.theme && pkg.compat in plan.steps && ctx.original && old == null) {
-					io.directory('/etc/argon-config-migration');
-					io.publish(handoff,ctx.original,null);
-				}
-			}
+			if (name === pkg.theme)
+				assert(io.read(path,config.UCI_MAX,true) === ctx.original, 'Argon configuration changed before installation');
 			save(ctx,name);
 			net.verify(files[name],plan.release.packages[name]);
 			const done = io.exec(['apk','add','--allow-untrusted',files[name]],120,524288);
@@ -172,19 +160,19 @@ function install(ctx, files) {
 }
 
 function finish(ctx, id) {
-	const plan = ctx.plan, integrated = integratedTheme(plan);
+	const plan = ctx.plan, updateTheme = pkg.theme in plan.steps;
 	save(ctx,'config');
 	config.settled('argon');
 	assert(io.read(backup,config.UCI_MAX) === (ctx.original ?? ''), 'Saved original changed');
-	const rows = expected(ctx.original,integrated);
+	const rows = updateTheme ? expected(ctx.original,plan.release.version) : snapshot(ctx.original);
 	let live = io.read(path,config.UCI_MAX,true);
 	if (live == null && length(rows)) {
-		const raw = integrated ? serialize(rows) : ctx.original;
-		verify(rows,raw,integrated);
+		const raw = updateTheme ? serialize(rows) : ctx.original;
+		verify(rows,raw);
 		io.publish(path,raw,null);
 		live = io.read(path,config.UCI_MAX);
 	}
-	verify(rows,live,integrated);
+	verify(rows,live);
 	save(ctx,'css');
 	if (live && config.parse(live).typography) argon.inject(argon.read().settings);
 	save(ctx,'rpcd');
@@ -209,6 +197,7 @@ function apply(p, progress) {
 	let ctx = pending();
 	assert((p.resume === '1') === !!ctx, 'Recovery state changed; refresh');
 	if (!ctx) {
+		assert(!scope.themeError, scope.themeError);
 		const before = scope.keys.theme, release = assert(sys.cached('theme',before), 'Repeat the release check');
 		const steps = pkg.steps(release,now);
 		assert(length(steps), 'No Argon update available');
@@ -227,7 +216,10 @@ function apply(p, progress) {
 			}
 			return io.locked('web-update',() => io.locked('argon-css',() => {
 				assert(io.read(state,131072,true) === ctx.raw, 'Recovery state changed');
-				if (!ctx.raw) assert(edit.equal(sys.scope().keys.theme,plan.before), 'Argon inventory changed');
+				if (!ctx.raw) {
+					const current = sys.scope();
+					assert(!current.themeError && edit.equal(current.keys.theme,plan.before), 'Argon inventory changed');
+				}
 				start(ctx);
 				install(ctx,files);
 				return finish(ctx,p.restart_id);

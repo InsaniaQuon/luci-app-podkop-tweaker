@@ -54,6 +54,24 @@ response = {success:true,output:io.stringify({draft:false,prerelease:false,tag_n
 const updated = sys.check({});
 assert(calls === 10 && updated.argon_theme_version === '3.2.2-r1' && updated.checks.theme.update_available === false);
 assert(!updated.check_due && !updated.argon_theme_error && updated.checks.engine.error);
+// The optional empty package neither owns a cache entry nor triggers an offer.
+installed['luci-app-argon-config'] = {version:'3.0.0-r1',healthy:true};
+assert(!sys.check({}).checks.theme.update_available && calls === 10);
+installed[pkg.theme].version = '2.4.8-r1';
+const unsupported = sys.check({});
+assert(calls === 10 && !unsupported.check_due && unsupported.argon_theme_version === '2.4.8-r1');
+assert(!unsupported.checks.theme && index(unsupported.argon_theme_error,'3.0.0') >= 0 && !unsupported.argon_theme_latest &&
+	!unsupported.argon_theme_update_available && !unsupported.argon_theme_resume_available);
+assert(unsupported.checks.engine.error === updated.checks.engine.error);
+installed[pkg.theme].version = '3.2.2-r1';
+const locale = 'luci-i18n-argon-config-ru-3.2.2-r1.apk', metadata = io.decode(response.output);
+installed['luci-i18n-argon-config-ru'] = {version:'3.2.1-r1',healthy:true};
+push(metadata.assets,{name:locale,size:123,digest:'sha256:'+io.sha256(locale),
+	browser_download_url:`https://github.com/${pkg.argon}/releases/download/v3.2.2/${locale}`});
+response.output = io.stringify(metadata);
+const translations = sys.check({});
+assert(calls === 11 && translations.argon_theme_latest === translations.argon_theme_version &&
+	translations.checks.theme.update_available && translations.argon_theme_update_available);
 web.clear();
 for (let source in keys(versions)) assert(!io.stat(sys.cachePath(source)));
 pkg.inventory = () => die('APK temporarily unavailable');

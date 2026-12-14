@@ -8,7 +8,11 @@ const root = '/tmp/pt-v5', sources = ['podkop','engine','theme','tweaker'];
 function scope() {
 	const items = pkg.inventory(), binary = builds.binary(), theme = {};
 	for (let name, item in items) if (pkg.owns(name)) theme[name] = item;
-	return { items, binary, keys: { podkop: items.podkop, engine: engine.installed(binary,items),
+	let themeError;
+	if (items[pkg.theme]) {
+		try { pkg.themeSource(items); } catch (e) { themeError = e.message; }
+	}
+	return { items, binary, themeError, keys: { podkop: items.podkop, engine: engine.installed(binary,items),
 		theme, tweaker: info } };
 }
 
@@ -68,6 +72,7 @@ function refresh(params, progress) {
 	io.directory(root);
 	for (let source in sources) {
 		const key = local.keys[source];
+		if (source === 'theme' && local.themeError) continue;
 		if (!enabled(source,key) || (params.force !== '1' && cached(source,key))) continue;
 		if (progress) progress(source);
 		const path = cachePath(source), prior = io.read(path, 131072, true);
@@ -96,7 +101,8 @@ function view() {
 	const result = { podkop_version: simple(installed.podkop), luci_app_version: simple(installed['luci-app-podkop']),
 		stubby_version: simple(installed.stubby), sing_box_version: binary.version, sing_box_tags: binary.tags,
 		sing_box_features: binary.features, engine: { ...current.keys.engine }, tweaker_version: info.version,
-		argon_theme_version: installed[pkg.theme]?.version, openwrt_version: board?.release?.description,
+		argon_theme_version: installed[pkg.theme]?.version, argon_theme_error: current.themeError,
+		openwrt_version: board?.release?.description,
 		device_model: board?.model, check_due: false, checks: {} };
 	for (let source in sources) {
 		const key = current.keys[source];
@@ -104,6 +110,7 @@ function view() {
 		let data;
 		try {
 			if (source == 'theme') {
+				if (current.themeError) continue;
 				const pending = require('pt.theme').pending();
 				if (pending) {
 					result.argon_theme_resume_available = true;

@@ -39,10 +39,26 @@ assert(!engine.proof(expected,actual,{ ...restart, previous_identity_known:false
 assert(!engine.proof(expected,actual,restart,live,false).success);
 assert(!engine.proof(expected,{ ...actual, flavor:'full' },restart,live,true).success);
 assert(!engine.proof(expected,facts,restart,live,true).success);
-const names = [pkg.theme, pkg.compat, 'luci-i18n-argon-config-ru'], installed = {};
-for (let name in names) installed[name] = { version:'2.4.4-r1' };
-const theme = pkg.themeRelease(release(pkg.argon, 'v3.2.1', map(names, n => n+'-3.2.1-r1.apk')));
-assert(join(',',pkg.steps(theme,installed)) === join(',',[names[1],names[0],names[2]]));
-delete theme.packages[names[2]];
+const ru = 'luci-i18n-argon-config-ru', de = 'luci-i18n-argon-config-de', empty = 'luci-app-argon-config';
+const names = [pkg.theme,empty,ru,de,'luci-i18n-argon-config-pt-br'];
+const theme = pkg.themeRelease(release(pkg.argon,'v3.2.2',[
+	...map(names,n => n+'-3.2.2-r10.apk'), pkg.theme+'-3.2.2-r9.apk'
+]));
+assert(theme.version === '3.2.2-r10' && !theme.packages[empty]);
+const installed = { [pkg.theme]:{version:'3.0.0-r0'}, [ru]:{version:'unknown'}, [de]:{version:'0'},
+	[empty]:{version:'3.0.0-r1'} };
+assert(join(',',pkg.steps(theme,installed)) === join(',',[pkg.theme,de,ru]));
+installed[pkg.theme].version = '3.2.2-r9';
+installed[de].version = theme.version;
+assert(join(',',pkg.steps(theme,installed)) === join(',',[pkg.theme,ru]));
+installed[pkg.theme].version = theme.version;
+assert(join(',',pkg.steps(theme,installed)) === ru);
+installed[ru].version = theme.version;
+assert(!length(pkg.steps(theme,installed)));
+for (let version in ['2.9.9-r99','3.2.2-r11','3.2.2'])
+	fails(() => pkg.steps(theme,{...installed,[pkg.theme]:{version}}));
+fails(() => pkg.steps(theme,{...installed,[empty]:{version:'2.4.8-r1'}}));
+installed[ru].version = '3.2.2-r9';
+delete theme.packages[ru];
 fails(() => pkg.steps(theme,installed));
-print('PASS: engine scope, rollback discovery, canonical assets, executable and process proof, Argon APK order\n');
+print('PASS: engine scope, rollback, canonical assets, process proof, Argon minimum, revisions and installed locales\n');

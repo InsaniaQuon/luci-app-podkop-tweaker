@@ -1,7 +1,7 @@
 'use strict';
 const io = require('pt.io'), builds = require('pt.builds'), net = require('pt.net');
 const engine = 'podkop-net/podkop-engine', argon = 'jerrykuku/luci-theme-argon', podkop = 'itdoginfo/podkop';
-const theme = 'luci-theme-argon', compat = 'luci-app-argon-config';
+const theme = 'luci-theme-argon', standalone = 'luci-app-argon-config', minimum = '3.0.0-r0';
 
 function inventory() {
 	const query = io.exec(['apk','query','--from','installed','--installed','--fields','name,version,arch,status',
@@ -46,7 +46,17 @@ function descriptor(a, repo, tag, name, cap) {
 }
 
 function owns(name) {
-	return name in [theme,compat] || (length(name) <= 80 && !!match(name, /^luci-i18n-argon-config-[a-z][a-z0-9-]*$/));
+	return name === theme || (length(name) <= 80 && !!match(name, /^luci-i18n-argon-config-[a-z][a-z0-9-]*$/));
+}
+
+function themeSource(installed) {
+	const version = installed[theme]?.version;
+	assert(version && builds.tag(version) === version && builds.compare(version,minimum) >= 0,
+		'Theme updates require Argon 3.0.0 or later');
+	// A separate pre-3 settings app still owns the configuration. Never replace it.
+	if (installed[standalone])
+		assert(builds.compare(installed[standalone].version,minimum) >= 0, 'Resolve the old Argon settings package first');
+	return version;
 }
 
 function themeRelease(release) {
@@ -71,20 +81,22 @@ function validateTheme(release) {
 	const v = release.version;
 	assert(builds.parts(v) && builds.tag(v) === v && release.tag === 'v' + split(v, '-')[0] &&
 		type(release.packages) == 'object' && length(release.packages) <= 32 && release.packages[theme]);
+	// Earlier 3.x plans also pinned the empty settings APK. Validate its
+	// descriptor, but only owned packages can appear in the recomputed steps.
 	for (let name, a in release.packages)
-		assert(owns(name) && valid(a, argon, release.tag, `${name}-${v}.apk`, 2097152), 'Invalid Argon plan');
+		assert((owns(name) || name === standalone) && valid(a, argon, release.tag, `${name}-${v}.apk`, 2097152),
+			'Invalid Argon plan');
 }
 
 function steps(release, installed) {
+	const current = themeSource(installed);
 	validateTheme(release);
-	const v = release.version, current = installed[theme].version;
-	assert(builds.compare(current,'2.4.4-r0') >= 0 && builds.compare(current,v) <= 0, 'Unsupported Argon transition');
+	const v = release.version, order = builds.compare(current,v);
+	assert(order <= 0, 'Argon downgrade is not supported');
 	const todo = [];
-	if (installed[compat] && builds.parts(v)[0] >= 3 && builds.parts(installed[compat].version)[0] < 3)
-		push(todo, compat);
-	if (builds.compare(current,v) < 0) push(todo, theme);
+	if (order < 0) push(todo, theme);
 	for (let name in sort(keys(installed))) {
-		if (!owns(name) || name in [theme,compat]) continue;
+		if (!owns(name) || name === theme) continue;
 		const installedVersion = installed[name].version;
 		if (installedVersion in ['0','unknown'] || builds.compare(installedVersion,v) < 0) push(todo, name);
 	}
@@ -92,5 +104,5 @@ function steps(release, installed) {
 	return todo;
 }
 
-return { inventory, github, valid, descriptor, engine, argon, podkop, owns, theme, compat,
+return { inventory, github, valid, descriptor, engine, argon, podkop, owns, theme, themeSource,
 	themeRelease, validateTheme, steps };
