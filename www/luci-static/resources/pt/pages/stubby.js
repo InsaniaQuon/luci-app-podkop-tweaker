@@ -64,7 +64,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box">
-            <strong>&#9888; Warning:</strong> Editing this file directly can break your Stubby (DNS-over-TLS) configuration. A backup will be created automatically before saving. If Stubby fails to start, you can roll back. <kbd>Ctrl+S</kbd> to quick-save.
+            <strong>&#9888; Warning:</strong> Saving changes restarts Stubby and may interrupt DNS. Tweaker backs up the current file if it passes the UCI syntax check. Rollback uses the last available backup. <kbd>Ctrl+S</kbd> to save.
         </div>
     </div>
 </div>
@@ -103,22 +103,32 @@ function markup(info, html) {
             </thead>
             <tbody>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">manual '0'</td><td style="padding:4px 8px;">UCI mode</td><td style="padding:4px 8px;">Management via /etc/config/stubby</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">trigger 'wan'</td><td style="padding:4px 8px;">Start on WAN up</td><td style="padding:4px 8px;">Stubby does not start before network</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">triggerdelay '5'</td><td style="padding:4px 8px;">5 sec delay after WAN up</td><td style="padding:4px 8px;">Gives WAN time to fully come up</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">dns_transport</td><td style="padding:4px 8px;">TLS only</td><td style="padding:4px 8px;">No fallback to UDP/TCP</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_authentication '1'</td><td style="padding:4px 8px;">Mandatory TLS auth</td><td style="padding:4px 8px;">ISP cannot intercept</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_query_padding_blocksize '128'</td><td style="padding:4px 8px;">Pad queries to 128 bytes</td><td style="padding:4px 8px;">Hides DNS query size</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_min_version '1.3'</td><td style="padding:4px 8px;">TLS 1.3 only</td><td style="padding:4px 8px;">Maximum security</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_ciphersuites</td><td style="padding:4px 8px;">TLS_AES_256_GCM_SHA384<br>CHACHA20_POLY1305_SHA256<br>TLS_AES_128_GCM_SHA256</td><td style="padding:4px 8px;">TLS 1.3 ciphers only</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">trigger 'wan'</td><td style="padding:4px 8px;">WAN interface events</td><td style="padding:4px 8px;">OpenWrt requests a Stubby restart when the WAN interface changes.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">triggerdelay '5'</td><td style="padding:4px 8px;">5 sec trigger delay</td><td style="padding:4px 8px;">Delay before acting on the interface event.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">dns_transport</td><td style="padding:4px 8px;">DNS over TLS only</td><td style="padding:4px 8px;">No fallback to unencrypted DNS upstream.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_authentication '1'</td><td style="padding:4px 8px;">TLS authentication required</td><td style="padding:4px 8px;">Rejects connections if the resolver cannot be authenticated.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_query_padding_blocksize '128'</td><td style="padding:4px 8px;">128-byte padding blocks</td><td style="padding:4px 8px;">Pads queries to multiples of 128 bytes to obscure their exact size.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_min_version '1.3'</td><td style="padding:4px 8px;">Minimum TLS 1.3</td><td style="padding:4px 8px;">Resolvers must support TLS 1.3 or later.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_ciphersuites</td><td style="padding:4px 8px;">TLS_AES_256_GCM_SHA384<br>TLS_CHACHA20_POLY1305_SHA256<br>TLS_AES_128_GCM_SHA256</td><td style="padding:4px 8px;">Allowed TLS 1.3 cipher suites.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">idle_timeout '30000'</td><td style="padding:4px 8px;">Up to 30 sec idle TLS hold</td><td style="padding:4px 8px;">Reuses idle connections; the server can shorten the keepalive. This is not a DNS response delay.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">timeout '5000'</td><td style="padding:4px 8px;">5 sec query timeout</td><td style="padding:4px 8px;">Maximum configured wait for a DNS request, separate from idle connection lifetime.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_connection_retries '2'</td><td style="padding:4px 8px;">Upstream retry/health setting</td><td style="padding:4px 8px;">Used for connection failures and getdns health checks; not two retries for every DNS query.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_backoff_time '3600'</td><td style="padding:4px 8px;">Maximum backoff: 1 hour</td><td style="padding:4px 8px;">Backoff grows progressively up to this limit; a failure does not immediately disable the upstream for one hour.</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">log_level '3'</td><td style="padding:4px 8px;">Error (default)</td><td style="padding:4px 8px;" title="0 Emergency; 1 Alert; 2 Critical; 3 Error; 4 Warning; 5 Notice; 6 Info; 7 Debug">0 Emergency; 1 Alert; 2 Critical; 3 Error; 4 Warning; 5 Notice; 6 Info; 7 Debug. Use 6 for connection statistics or 7 for detailed keepalive logs. Read logs in the terminal with <code>logread -e stubby</code>; storage uses OpenWrt's bounded system log.</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);">
+                    <td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">log_level '3'</td>
+                    <td style="padding:4px 8px;">Error (template default)</td>
+                    <td style="padding:4px 8px;">
+                        0 Emergency; 1 Alert; 2 Critical; 3 Error; 4 Warning; 5 Notice; 6 Info; 7 Debug.
+                        <details id="ps-template-log-help">
+                            <summary>How to read Stubby logs</summary>
+                            Use 6 for connection statistics or 7 for detailed keepalive logs. Read logs in the terminal with <code>logread -e stubby</code>; storage uses OpenWrt's bounded system log.
+                        </details>
+                    </td>
+                </tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">round_robin_upstreams '0'</td><td style="padding:4px 8px;">Ordered failover</td><td style="padding:4px 8px;">Use one upstream until it is unavailable, then try the next address in the list.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">dnssec_return_status '0'</td><td style="padding:4px 8px;">Local DNSSEC off</td><td style="padding:4px 8px;">Local validation in Stubby is disabled. Upstream resolvers may still validate DNSSEC; TLS certificate authentication remains required.</td></tr>
                 <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">listen_address</td><td style="padding:4px 8px;">127.0.0.53@53</td><td style="padding:4px 8px;">Loopback port 53</td></tr>
-                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_auth_name</td><td style="padding:4px 8px;">Certificate hostname</td><td style="padding:4px 8px;">MITM protection</td></tr>
+                <tr style="border-bottom:1px solid var(--ps-border);"><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">tls_auth_name</td><td style="padding:4px 8px;">Certificate hostname</td><td style="padding:4px 8px;">Name to verify against the resolver's certificate.</td></tr>
                 <tr><td style="padding:4px 8px;white-space:nowrap;font-family:monospace;">edns_client_subnet_private '1'</td><td style="padding:4px 8px;">ECS privacy request</td><td style="padding:4px 8px;">Requests that the recursive resolver not disclose the client subnet to authoritative servers.</td></tr>
             </tbody>
         </table>
@@ -198,12 +208,9 @@ function mount(PT) {
         },
         toggleDelay: 1000,
         texts: {
-            saving: 'Saving and restarting stubby...',
-            restarting: 'Restarting stubby...',
+            saving: 'Checking and saving Stubby config...',
+            restarting: 'Verifying Stubby restart...',
             saved: 'Config saved. Stubby restarted.',
-            notStarted: 'Stubby did not start after save.',
-            notStartedDetail: 'Stubby did not start within 16 seconds after saving.',
-            rollbackStillDown: 'Rollback done but stubby still not running.',
             unchanged: 'No changes detected.'
         },
         extractError: function(resp) {
@@ -378,7 +385,10 @@ function mount(PT) {
             clearClose();
             acceptedOperation = false;
             if (cfg.init) document.getElementById('ps-initfix-technical').open = false;
-            else document.getElementById('ps-dns-profiles').open = false;
+            else {
+                document.getElementById('ps-dns-profiles').open = false;
+                document.getElementById('ps-template-log-help').open = false;
+            }
             apply.disabled = actionPending || actionUnknown || !!cfg.init && (!initFacts || !initFacts.repair.available);
             status.textContent = actionUnknown ? 'Result unknown. Reload the page to verify before another operation.' :
                 actionPending ? 'An earlier Stubby operation is in progress. Close and reopen after it completes; see the page result.' : '';
@@ -487,7 +497,7 @@ function mount(PT) {
         open: 'ps-params-btn', modal: 'ps-params-modal', close: 'ps-params-close',
         apply: 'ps-apply-template-btn', status: 'ps-apply-template-status',
         url: PT.urls.applyTemplate, label: 'Template', applied: 'Template applied to disk.', reload: true,
-        confirm: 'This will completely replace your Stubby config with the recommended template.\n\nAn automatic backup will be created.\n\nContinue?'
+        confirm: 'Replace the entire Stubby config with this template and restart Stubby?\n\nTweaker backs up the current file only if it passes the UCI syntax check.'
     });
     bindAction({
         open: 'ps-initfix-btn', modal: 'ps-initfix-modal', close: 'ps-initfix-close',

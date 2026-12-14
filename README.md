@@ -24,7 +24,7 @@ Everything is developed and verified against one tested stack:
 |---|---|---|
 | OpenWrt | **25.12.6** (apk) | LuCI, uhttpd, rpcd with `rpcd-mod-ucode`, ucode with `fs`, `uci`, `ubus`, `uloop` and `digest` |
 | Podkop | **0.7.24** | Generates the sing-box configuration. The outbound wrapper supports the generator shipped with `0.7.24-r1` and refuses to modify an unrecognized build. |
-| podkop-engine | **1.14.7-r31** (slim) | FinalMask requires **1.14.6-r30 or newer** with `dialer.finalmask`. Keep FinalMask off when moving from r29 to r30: the TCP mask order changed. Stock `sing-box` supports config editing and diagnostics. |
+| podkop-engine | **1.14.7-r31** (slim) | FinalMask requires `dialer.finalmask`. Stock `sing-box` supports config editing and diagnostics. |
 
 Have Podkop configured first. Podkop and sing-box must point to the same
 generated JSON file. The installer checks LuCI on `http://127.0.0.1`, and
@@ -35,7 +35,7 @@ Keep the 4.x Lua packages available for migration and recovery.
 Optional: `stubby` (Stubby editor, DoT diagnostics and the DNS chain view), `ttyd`
 (interactive Podkop update terminal), `cron` (scheduled subscription updates).
 
-Only the stack above has been tested. Engine builds older than **1.14.4-r28** are unsupported.
+Only the stack above has been tested. Engine builds older than **1.14.7-r31** are unsupported.
 
 ## Installation
 
@@ -55,7 +55,8 @@ installs and verifies the bridge when needed, and starts subscription sync.
 
 Wait for `"verified": true`. The installer saves recovery files on the
 router before switching. Repeating the command on 5.x checks the installation.
-For subsequent updates use **System Information** or **Local Update**.
+For subsequent updates use **System Information → Check for updates → Update from Git**
+or **Local Update**.
 GitHub's **Latest** release stays on the 4.17.0 bridge during migration.
 
 ## Argon Config (optional)
@@ -77,12 +78,15 @@ uci set podkop-tweaker.settings.show_argon_tab='0'
 uci commit podkop-tweaker
 ```
 
-Theme typography is stored in `/etc/config/argon`. If its CSS is lost after an
-external theme update, use **Reinject CSS**.
+Choose **Medeo Sans** or another family and use **Save & Apply** to change
+Argon administration pages. **Theme default** follows the theme's font.
+Preferences are stored in `/etc/config/argon`. If an external theme update
+replaces the styles, use **Reinject CSS**.
 
-**Tweaker Appearance** controls the app's Soft (default) / High contrast profile,
-monospace text and light/dark status colors. Settings are stored in
-`/etc/config/podkop-tweaker`; unsaved preview can be discarded by refreshing the page.
+Under **Tweaker Appearance → Medeo Mono**, adjust the size, weight and line
+height for editors, logs and diffs. **Save Appearance** stores these settings,
+the Soft (default) / High contrast profile and light/dark status colors in
+`/etc/config/podkop-tweaker`. Refresh the page to discard the preview.
 
 ## Disclaimer
 
@@ -93,3 +97,6 @@ Podkop Tweaker is an independent third-party tool and is not affiliated with, en
 ## License
 
 [Apache-2.0](LICENSE)
+
+Bundled fonts: [Medeo Sans & Mono](https://github.com/DNFDEVS/medeo-font) by
+DNF Studio · [SIL Open Font License 1.1](https://openfontlicense.org/).

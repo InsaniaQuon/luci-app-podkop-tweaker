@@ -22,7 +22,7 @@ function markup(info, html) {
 
     <div class="cbi-section">
         <div class="ps-config-header">
-            <span class="ps-config-path">/etc/sing-box/config.json</span>
+            <span class="ps-config-path" id="ps-config-path">Active sing-box JSON</span>
             <div class="ps-service-status" id="ps-service-status">
                 <span class="ps-status-dot checking" id="ps-status-dot"></span>
                 <span class="ps-status-text" id="ps-status-text">Checking...</span>
@@ -64,7 +64,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box">
-            <strong>&#9888; Warning:</strong> Editing this file directly can break your sing-box configuration. A backup will be created automatically before saving. If sing-box fails to start, you can roll back. <kbd>Ctrl+S</kbd> to quick-save.
+            <strong>&#9888; Warning:</strong> Saving changes restarts sing-box. Tweaker backs up the current file if it passes <code>sing-box check</code>. Podkop replaces manual edits when it regenerates this file. Use Outbound Wrapper for persistent rules. <kbd>Ctrl+S</kbd> to save.
         </div>
     </div>
 </div>
@@ -137,7 +137,7 @@ function markup(info, html) {
             </dl>
         </aside>
         </div>
-        <p class="ps-warning-box">Apply saves this selection and restarts Podkop once. Temporary edits are discarded by regeneration unless selected for persistence.</p>
+        <p class="ps-warning-box">Apply saves the selected rules and requests a Podkop restart. Regeneration replaces manual JSON edits. Cancel leaves the rules unchanged.</p>
         <div class="ps-modal-footer">
             <button type="button" class="btn cbi-button cbi-button-apply" data-action="apply">Apply</button>
             <button type="button" class="btn cbi-button" data-action="close">Cancel</button>
@@ -160,12 +160,9 @@ function mount(PT) {
         },
         toggleDelay: 1000,
         texts: {
-            saving: 'Saving and validating...',
-            restarting: 'Restarting sing-box...',
+            saving: 'Checking and saving sing-box config...',
+            restarting: 'Verifying sing-box restart...',
             saved: 'Config saved. sing-box restarted.',
-            notStarted: 'sing-box did not start after save.',
-            notStartedDetail: 'sing-box did not start within 16 seconds after saving.',
-            rollbackStillDown: 'Rollback done but sing-box still not running.',
             unchanged: 'No changes detected.'
         },
         extractError: function(resp) {
@@ -299,8 +296,8 @@ function mount(PT) {
         mode = k;
         get(dialog,'role','title').textContent = k === 'mask' ? 'FinalMask' : 'Fragment';
         get(dialog,'role','instructions').textContent = k === 'mask'
-            ? 'Choose a preset for each node. In config shows the current mask; Apply saves your changes.'
-            : 'Select the nodes to manage after every Podkop regeneration.';
+            ? 'Choose a preset per node. In config shows the current mask. Preview preset only changes the example.'
+            : 'Choose the nodes and settings to apply each time Podkop generates the config.';
         get(dialog,'role','options').hidden = k !== 'fragment';
         opt('tcp').checked = model.tcp; opt('record').checked = model.record; opt('delay').value = model.delay;
         opt('delay').disabled = !opt('tcp').checked;
@@ -382,7 +379,7 @@ function mount(PT) {
         }
         req.replace = replace;
         if (!window.confirm((replace ? 'Replace the other mode on the selected nodes? ' : '') +
-            'Save this selection and restart Podkop? Temporary edits not selected for persistence will be lost.')) return;
+            'Save these rules and restart Podkop? Regeneration replaces manual JSON edits.')) return;
         post(PT.urls.policyApply,'selection=' + encodeURIComponent(JSON.stringify(req)),verify);
     };
     btn('fragment').onclick = function () { open('fragment'); };

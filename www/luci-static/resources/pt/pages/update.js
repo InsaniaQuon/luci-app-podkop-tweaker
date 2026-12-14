@@ -21,8 +21,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-update-block">
-            <h4>Local Update</h4>
-            <p style="margin:0 0 12px;font-size:13px;color:var(--ps-text-muted)">Upload an archive to update Podkop Tweaker or reinstall the same version. The archive will be validated before applying.</p>
+            <p style="margin:0 0 12px;font-size:13px;color:var(--ps-text-muted)">Choose a Tweaker 5.x archive (.tar.gz, up to 2 MiB). Upload checks the archive and shows its version. Select Update for a newer version or Reinstall for the same version.</p>
 
             <div class="ps-drop-zone" id="ps-drop-zone">
                 <input type="file" id="ps-file-input" accept=".tar.gz,.tgz" style="display:none" />
@@ -42,7 +41,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box">
-            <strong>&#9888; Warning:</strong> During update, LuCI will restart. The page reloads after operation and web readiness are confirmed. If confirmation times out, use Retry verification. Do not power off the router.
+            <strong>&#9888; Warning:</strong> LuCI restarts during installation. Keep the router powered on. The page reloads after verification. If prompted, sign in again and use Retry verification. This checks the result without repeating the installation.
         </div>
     </div>
 </div>`;

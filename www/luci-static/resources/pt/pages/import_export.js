@@ -47,7 +47,7 @@ function markup(info, html) {
                 <h4>Import</h4>
                 <div class="ps-ie-block">
                     <div class="ps-ie-desc">
-                        <p>Upload a bundle file (<code>.json</code>) or a single config file &mdash; contents are reviewed before applying.</p>
+                        <p>Choose a JSON bundle or a single config file. Review the selected items and service restarts before importing.</p>
                     </div>
                     <div class="ps-ie-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <input type="file" id="ps-import-file" accept=".json,.conf,.config,.txt,.bak" hidden />
@@ -69,7 +69,7 @@ function markup(info, html) {
                 <h4>Auto Backup</h4>
 
                 <div class="ps-ie-desc" style="margin-bottom:12px;">
-                    <p>Auto backup files created before changes. Each backup replaces the previous one.</p>
+                    <p>Each row shows the latest backup of that type. If the current config fails validation, Tweaker keeps the previous backup.</p>
                 </div>
 
                 <table class="ps-ie-backup-table">
@@ -124,7 +124,7 @@ function markup(info, html) {
                     ${info.singbox_backup_time ? `
                         <span class="ps-status-ok">${html(info.singbox_backup_time)}</span>
                     ` : `
-                        <span class="ps-status-none">Not found</span>
+                        <span class="ps-status-none">${info.path_error ? 'Path unavailable' : 'Not found'}</span>
                     `}
                 </td>
                 <td>
@@ -182,7 +182,7 @@ function markup(info, html) {
     <div class="ps-modal-content">
         <h3>Export Bundle</h3>
         <div class="ps-check-list" id="ps-export-list">
-            <label class="ps-check-item"><input type="checkbox" value="podkop" checked /><span>Podkop config</span><span class="ps-check-note">contains credentials</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="podkop" checked /><span>Podkop config</span><span class="ps-check-note">may contain credentials</span></label>
             <label class="ps-check-item"><input type="checkbox" value="stubby" checked /><span>Stubby config</span></label>
             <label class="ps-check-item"><input type="checkbox" value="singbox" /><span>Sing-box config</span></label>
             <label class="ps-check-item"><input type="checkbox" value="singbox-uci" /><span>Sing-box service settings</span></label>
@@ -190,11 +190,11 @@ function markup(info, html) {
 ${info.showArgon ? `
             <label class="ps-check-item"><input type="checkbox" value="argon" checked /><span>Argon typography</span></label>
 ` : ``}
-            <label class="ps-check-item"><input type="checkbox" value="tweaker" checked /><span>Tweaker settings</span><span class="ps-check-note is-neutral">Argon tab visibility</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="tweaker" checked /><span>Tweaker settings</span><span class="ps-check-note is-neutral">Appearance, tab visibility and wrapper rules</span></label>
             <label class="ps-check-item"><input type="checkbox" value="subs" checked /><span>Subscriptions &amp; auto-update schedule</span></label>
         </div>
         <div class="ps-warning-box">
-            <strong>&#9888; Warning:</strong> the bundle may contain proxy credentials (UUIDs, passwords). Do not share it with third parties.
+            <strong>&#9888; Warning:</strong> Bundles may contain full subscription URLs and proxy credentials. Keep them private.
         </div>
         <div class="ps-modal-footer">
             <button class="btn cbi-button" id="ps-export-all">Select all / none</button>
@@ -221,7 +221,7 @@ ${info.showArgon ? `
         </div>
         <div class="ps-summary-box" id="ps-import-summary"></div>
         <div class="ps-danger-box">
-            <strong>&#10007; Note:</strong> backups are created before applying. Items that fail validation are skipped, the rest are applied.
+            <strong>Note:</strong> Tweaker backs up existing service configs that pass validation. Bundle items are applied separately. If one fails, earlier changes remain in place.
         </div>
         <div class="ps-import-results" id="ps-import-results"></div>
         <div class="ps-config-status" id="ps-import-modal-status" style="display:block;margin:8px 0;"></div>
@@ -637,12 +637,12 @@ function mount(PT) {
             } else if (name === 'podkop') {
                 var cred = document.createElement('span');
                 cred.className = 'ps-check-note';
-                cred.textContent = 'contains credentials';
+                cred.textContent = 'may contain credentials';
                 label.appendChild(cred);
             } else if (name === 'tweaker') {
                 var argonNote = document.createElement('span');
                 argonNote.className = 'ps-check-note is-neutral';
-                argonNote.textContent = 'Argon tab visibility';
+                argonNote.textContent = 'Appearance, tab visibility and wrapper rules';
                 label.appendChild(argonNote);
             }
             reviewList.appendChild(label);
@@ -654,20 +654,27 @@ function mount(PT) {
         reviewModal.style.display = 'flex';
     }
 
-    function updateBundleSummary() {
-        var replaces = [];
-        var restarts = [];
-        var podkopChecked = false, singboxJsonChecked = false;
+    function selectedBundleItems() {
+        var selected = [];
         reviewList.querySelectorAll('input[type="checkbox"]').forEach(function(b) {
-            if (b.checked && !b.disabled) {
-                var c = ITEM_CONSEQ[b.value];
-                if (b.value === 'podkop') podkopChecked = true;
-                if (b.value === 'singbox') singboxJsonChecked = true;
-                if (c) {
-                    if (c.replaces) replaces.push(c.replaces);
-                    if (c.restarts) restarts.push(c.restarts);
-                }
-            }
+            if (b.checked && !b.disabled) selected.push(b.value);
+        });
+        return selected;
+    }
+
+    function updateBundleSummary() {
+        showTargets(selectedBundleItems());
+    }
+
+    function showTargets(selected) {
+        var replaces = [], restarts = [];
+        var podkopChecked = selected.includes('podkop');
+        selected.forEach(function(name) {
+            var item = ITEM_CONSEQ[name];
+            // A bundled config can change the destination before the JSON is applied.
+            replaces.push(name === 'singbox' && (podkopChecked || selected.includes('singbox-uci'))
+                ? 'sing-box JSON (Podkop and sing-box paths must match)' : item.replaces);
+            if (item.restarts && !restarts.includes(item.restarts)) restarts.push(item.restarts);
         });
         reviewSummary.textContent = '';
         if (replaces.length === 0) {
@@ -675,25 +682,27 @@ function mount(PT) {
             return;
         }
         var l1 = document.createElement('div');
-        l1.textContent = 'Will replace: ' + replaces.join(', ');
+        l1.textContent = 'Selected for replacement: ' + replaces.join(', ');
         reviewSummary.appendChild(l1);
         if (restarts.length > 0) {
             var l2 = document.createElement('div');
-            l2.textContent = 'Will restart: ' + restarts.join(', ');
+            l2.textContent = 'Restart after import: ' + restarts.join(', ');
             reviewSummary.appendChild(l2);
         }
-        if (podkopChecked && singboxJsonChecked) {
+        if (selected.includes('singbox')) {
             var note = document.createElement('div');
             note.style.color = PT.color('warning');
-            note.textContent = 'Podkop regenerates the sing-box config on restart; the imported config.json will be overwritten.';
+            note.textContent = podkopChecked
+                ? 'Restarting Podkop regenerates the sing-box config and can overwrite the imported JSON immediately.'
+                : 'Podkop will replace the imported JSON the next time it generates the sing-box config.';
             reviewSummary.appendChild(note);
         }
     }
 
     var RAW_TARGETS = {
-        podkop: { url: function() { return PT.urls.importCfg; }, name: 'Podkop', conseq: '/etc/config/podkop, create backup, restart Podkop' },
-        stubby: { url: function() { return PT.urls.importStubby; }, name: 'Stubby', conseq: '/etc/config/stubby, create backup, restart Stubby' },
-        singbox: { url: function() { return PT.urls.importSingbox; }, name: 'Sing-box', conseq: '/etc/sing-box/config.json, sing-box check, backup, restart sing-box' }
+        podkop: { url: function() { return PT.urls.importCfg; }, name: 'Podkop' },
+        stubby: { url: function() { return PT.urls.importStubby; }, name: 'Stubby' },
+        singbox: { url: function() { return PT.urls.importSingbox; }, name: 'Sing-box' }
     };
 
     function openRawReview(text, guess) {
@@ -709,15 +718,7 @@ function mount(PT) {
     }
 
     function updateRawSummary() {
-        var t = RAW_TARGETS[asSelect.value];
-        if (!t) return;
-        reviewSummary.textContent = '';
-        var l1 = document.createElement('div');
-        l1.textContent = 'Detected: single config file.';
-        reviewSummary.appendChild(l1);
-        var l2 = document.createElement('div');
-        l2.textContent = 'This will: ' + t.conseq;
-        reviewSummary.appendChild(l2);
+        if (RAW_TARGETS[asSelect.value]) showTargets([asSelect.value]);
     }
 
     asSelect.addEventListener('change', updateRawSummary);
@@ -819,10 +820,7 @@ function mount(PT) {
     });
 
     function confirmBundleImport() {
-        var selected = [];
-        reviewList.querySelectorAll('input[type="checkbox"]').forEach(function(b) {
-            if (b.checked && !b.disabled) selected.push(b.value);
-        });
+        var selected = selectedBundleItems();
         if (selected.length === 0) return;
 
         var sequence = reviewSequence;

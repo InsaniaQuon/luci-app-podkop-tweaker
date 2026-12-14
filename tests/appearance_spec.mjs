@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { mount } from './view.mjs';
 
-const {get,post,el,posts,window,document} = await mount('argon',{info:{mode:'dark'}});
+const {get,post,el,posts,window,document} = await mount('argon',{info:{mode:'dark',uiSize:'17',uiFamily:'Verdana'}});
 const html = document.documentElement, dark = () => html.getAttribute('data-pt-dark') === 'true';
+assert.equal(html.style['--ps-base-size'],'17px');
+assert.equal(html.style['--ps-interface-font'],'Verdana');
+assert.equal(html.style['--ps-mono-size'],'15px');
 assert(dark());
 html.setAttribute('data-argon-mode','light');
 assert(!dark());
@@ -37,6 +40,13 @@ function preview(id,value) {
 }
 preview('font-size','18');
 assert.equal(html.style.fontSize,'18px');
+el('font-family').value = 'Medeo Sans';
+el('font-family').emit('change');
+assert.match(html.style['--font-family-sans-serif'],/^"Medeo Sans"/);
+el('font-family').value = '';
+el('font-family').emit('change');
+assert.equal(html.style['--font-family-sans-serif'],'');
+assert.equal(html.getAttribute('data-pt-preview'),'true');
 preview('mono-size','17');
 assert.equal(html.style['--ps-mono-size'],'17px');
 const color = 'color-success-light-hex';

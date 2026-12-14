@@ -121,6 +121,8 @@ function download(key, filename, backup) {
 	const body = io.read(backup ? spec.backup : spec.path, spec.cap, true);
 	if (body == null) return { status: 404, error: 'File not found' };
 	if (!length(trim(body))) return { status: 409, error: 'Empty configuration' };
+	// Identify the exact file read by the editor, even with a custom config_path.
+	if (key == 'singbox' && !filename) return { body, config_path: spec.path };
 	return { body, filename };
 }
 

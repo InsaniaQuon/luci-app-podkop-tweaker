@@ -37,7 +37,7 @@ function markup(info, html) {
                     <td class="ps-sysinfo-value" id="ps-info-podkop">-</td>
                 </tr>
                 <tr>
-                    <td class="ps-sysinfo-label">Luci App</td>
+                    <td class="ps-sysinfo-label">LuCI App</td>
                     <td class="ps-sysinfo-value" id="ps-info-luci">-</td>
                 </tr>
                 <tr>
@@ -87,15 +87,19 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box">
-            <strong>&#9888; Update info:</strong>
+            <p>Tweaker and Argon updates restart LuCI. Keep the router powered on until verification finishes.</p>
+            <details class="ps-update-guide">
+            <summary>Update info</summary>
             <ul style="margin:6px 0 0;padding-left:20px;">
-                <li><strong>Podkop:</strong> Opens a terminal window (ttyd) for interactive update. Backup is created automatically. Click Refresh after completion.</li>
-                <li><strong>Podkop Tweaker:</strong> LuCI will restart during update. Page reloads automatically. Do not power off the router.</li>
-                <li><strong>Argon Theme:</strong> Updates the theme and its installed companion packages, preserving settings and typography (with CSS reinjection). A saved update plan can be resumed explicitly. LuCI restarts after completion; the page reloads automatically.</li>
-                <li><strong>Podkop Engine:</strong> Updates the patched sing-box engine package from its GitHub releases, rolls back to the previous release or switches the slim/full flavor at the same version. The package is SHA-256-verified before installation; Podkop restarts, so proxying briefly interrupts. No automatic updates.</li>
-                <li><strong>Clear Cache:</strong> Clears LuCI internal cache and restarts the web interface. Use if the page shows outdated information after an update.</li>
-                <li><strong>Check for updates:</strong> Forces a fresh check for Podkop, Podkop Tweaker, Argon Theme and the Podkop engine. Otherwise each source is checked automatically once a day.</li>
+                <li><strong>Refresh:</strong> Reloads installed versions. Opening or refreshing this page also checks for missing or expired release information. Results are cached for up to 24 hours, errors for 2 minutes.</li>
+                <li><strong>Check for updates:</strong> Bypasses the cache for installed components. This does not install updates.</li>
+                <li><strong>Podkop:</strong> Backs up the config and starts the interactive installer in a terminal (ttyd). Click Refresh when it finishes.</li>
+                <li><strong>Podkop Tweaker:</strong> Update from Git verifies the signed release information and archive. The page reloads after verification. If prompted, sign in again and use Retry verification.</li>
+                <li><strong>Argon Theme:</strong> Updates the theme and installed companion packages, checks settings and reapplies saved typography. Use Resume to continue a saved update.</li>
+                <li><strong>Podkop Engine:</strong> Update or downgrade to the version shown, or switch between slim and full at the same version. Tweaker verifies the package SHA-256 before installation. Restarting Podkop interrupts proxy connections.</li>
+                <li><strong>Clear LuCI Cache:</strong> Clears the LuCI menu and release check caches, then restarts the web interface.</li>
             </ul>
+            </details>
         </div>
     </div>
 </div>`;
@@ -364,21 +368,18 @@ function mount(PT) {
         var e = lastData && lastData.engine;
         if (!e || e.installed !== true || e.error) return;
         var ver = target === 'rollback' ? e.rollback_version : e.latest_version;
-        var action, msg;
+        var action;
+        var msg = '\n\nTweaker downloads the package from GitHub using the Podkop list download settings and verifies its SHA-256. Restarting Podkop interrupts proxy connections.';
         if (target === 'switch') {
             var other = e.flavor === 'full' ? 'slim' : 'full';
-            action = 'Switch the Podkop engine flavor to ' + other + '?';
-            msg = '\n\nThe engine version stays the same (' + e.version + '); only the package is replaced (slim and full differ in supported outbound types).\n' +
-                (e.flavor === 'full'
-                    ? 'Warning: outbound types available only in full (vmess, tor, snell, ssh, shadowtls, anytls, hysteria, naive) will stop passing sing-box check.\n'
-                    : '') +
-                '\nThe package is downloaded from GitHub (through the local proxy when podkop list downloads use it) and verified by SHA-256. Proxying briefly interrupts while sing-box restarts.';
-            if (!confirm(action + msg)) return;
+            action = 'Switch the Podkop engine to ' + other + ' at the same version (' + e.version + ')?';
+            if (e.flavor === 'full')
+                action += '\n\nWarning: if your configuration uses outbound types available only in full, sing-box may fail to start with slim.';
         } else {
             if (!ver) return;
             action = target === 'rollback' ? 'Roll the Podkop engine back to ' + ver + '?' : 'Update the Podkop engine to ' + ver + '?';
-            if (!confirm(action + '\n\nThe package is downloaded from GitHub (through the local proxy when podkop list downloads use it) and verified by SHA-256 before installation.\nProxying briefly interrupts while sing-box restarts.')) return;
         }
+        if (!confirm(action + msg)) return;
 
         var btn = document.getElementById(target === 'rollback' ? 'ps-engine-downgrade-btn'
             : target === 'switch' ? 'ps-engine-switch-btn' : 'ps-engine-update-btn');
@@ -470,7 +471,7 @@ function mount(PT) {
 
     function doUpdatePodkop() {
         if (webPending) return;
-        if (!confirm('Update Podkop to the latest version?\n\nAn automatic backup of your config will be created.\nA terminal window will open for the interactive update.')) return;
+        if (!confirm('Back up the Podkop config and start the interactive update?\n\nFollow the prompts in the terminal, then click Refresh.')) return;
 
         updatePodkopBtn.disabled = true;
         setUpdateStatus('Starting terminal...', '#2196f3');
@@ -502,7 +503,7 @@ function mount(PT) {
             !(lastData.argon_theme_update_available === true || lastData.argon_theme_resume_available === true)) return;
         var resume = lastData.argon_theme_resume_available === true;
         if (!confirm((resume ? 'Resume the saved Argon theme update?' : 'Update the Argon theme and its installed companion packages?') +
-            '\n\nSettings and typography are preserved (including CSS reinjection).\nThe update runs in a background worker; the web interface will restart after completion and the page will reload.')) return;
+            '\n\nThe update runs in the background, checks your settings and reapplies saved typography. LuCI restarts on completion. The page reloads after verification.')) return;
 
         var btn = document.getElementById('ps-argon-update-btn');
         var statusEl = document.getElementById('ps-argon-status');
@@ -566,7 +567,7 @@ function mount(PT) {
     }
 
     clearCacheBtn.addEventListener('click', function() {
-        if (!confirm('Clear LuCI cache and restart web interface?\n\nThe page will become unavailable for a few seconds, then reload automatically.')) return;
+        if (!confirm('Clear the LuCI menu and release check caches and restart the web interface?\n\nThe page reloads after verification.')) return;
         clearCacheBtn.disabled = true;
         setUpdateStatus('Clearing cache, restarting...', '#2196f3');
         runWebUpdate(PT.urls.clearCache, '', updateStatus, clearCacheBtn, null, 'cache');

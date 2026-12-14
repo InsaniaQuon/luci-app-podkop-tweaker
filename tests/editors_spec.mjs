@@ -5,6 +5,28 @@ const ack = {success:true,applied:true,restarting:true,verification_required:tru
     previous_running:true,previous_identity_known:true,previous_instance:'14:30'};
 const live = {running:true,pid:'14',instance:'14:30'};
 function type(editor,text) { editor.value = text; editor.emit('input'); }
+{
+    const {el,get,PT} = await mount('config');
+    const lines = Array.from({length:2200},(_,i)=>`line ${i}`);
+    const original = lines.join('\n');
+    get('read_config').reply(original);
+    lines[0] = 'first';
+    lines[2199] = 'last';
+    type(el('config-editor'),lines.join('\n'));
+    el('config-diff').click();
+    assert.match(el('diff-stats').textContent,/2 added, 2 removed/);
+    assert.match(el('diff-body').textContent,/2194 unchanged/);
+    el('diff-close').click();
+    const changed = lines.map(x=>'new '+x).join('\n');
+    type(el('config-editor'),changed);
+    el('config-diff').click();
+    assert.match(el('diff-stats').textContent,/incomplete/i);
+    assert.doesNotMatch(el('diff-body').textContent,/line 500/);
+    assert.equal(el('config-editor').value,changed);
+    const inserted = PT._diffRows(original,original + '\nextra'.repeat(5000));
+    assert.equal(inserted.added,5000);
+    assert.match(PT._renderRows(inserted.rows,true),/truncated/);
+}
 for (const [tab,infix] of [['config',''],['stubby','stubby_'],['singbox','singbox_']]) {
     const read = `read_${infix}config`, save = `save_${infix}config`, status = infix+'service_status';
     const initial = tab === 'singbox' ? '{"outbounds":[]}' : `config ${tab} 'test'\n`;
@@ -24,7 +46,10 @@ for (const [tab,infix] of [['config',''],['stubby','stubby_'],['singbox','singbo
     const {document,el,get,post,posts,tick} = await mount(tab);
     const editor = el('config-editor'), button = el('config-save');
     const delayedRead = get(status);
-    get(read).reply(initial,200,{'Content-Type':'text/plain'});
+    const headers = {'Content-Type':'text/plain'};
+    if (tab === 'singbox') headers['X-PT-Config-Path'] = '/tmp/fixture-active.json';
+    get(read).reply(initial,200,headers);
+    if (tab === 'singbox') assert.equal(el('config-path').textContent,'/tmp/fixture-active.json');
     assert.equal(editor.value,initial);
     const snapshot = initial + '\n' + 'line\n'.repeat(8) + '<fixture> & тест';
     type(editor,snapshot);
@@ -67,6 +92,7 @@ for (const [tab,infix] of [['config',''],['stubby','stubby_'],['singbox','singbo
     get(status).reply(live);
     get(read).reply(initial);
     assert.equal(editor.value,'keep this through rollback');
+    if (tab === 'singbox') assert.equal(el('config-path').textContent,'Active sing-box JSON');
     el('config-undo').click();
     assert.equal(editor.value,initial);
     type(editor,'lost response');

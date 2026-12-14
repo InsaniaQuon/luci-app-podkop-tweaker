@@ -55,7 +55,7 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box">
-            <strong>&#9888; Warning:</strong> Editing this file directly can break your Podkop configuration. A backup will be created automatically before saving. If sing-box fails to start, you can roll back. <kbd>Ctrl+S</kbd> to quick-save.
+            <strong>&#9888; Warning:</strong> Saving changes restarts Podkop and may interrupt connections. Tweaker backs up the current file if it passes the UCI syntax check. Rollback uses the last available backup. <kbd>Ctrl+S</kbd> to save.
         </div>
     </div>
 </div>
@@ -98,12 +98,9 @@ function mount(PT) {
         },
         toggleDelay: 2000,
         texts: {
-            saving: 'Saving and restarting podkop...',
-            restarting: 'Restarting podkop...',
+            saving: 'Checking and saving Podkop config...',
+            restarting: 'Verifying Podkop restart...',
             saved: 'Config saved. Podkop restarted.',
-            notStarted: 'sing-box did not start after save.',
-            notStartedDetail: 'sing-box did not start within 16 seconds after saving.',
-            rollbackStillDown: 'Rollback done but sing-box still not running.',
             unchanged: 'No changes detected.'
         },
         extractError: function(resp) {

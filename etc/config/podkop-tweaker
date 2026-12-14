@@ -3,7 +3,7 @@ config settings 'settings'
 
 config appearance 'appearance'
 	option profile 'soft'
-	option mono_font_size '13'
+	option mono_font_size '15'
 	option mono_font_weight '400'
 	option mono_line_height '1.6'
 	option color_success_light '#00be00'

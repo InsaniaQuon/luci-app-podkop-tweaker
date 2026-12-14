@@ -2,14 +2,16 @@
 import { cursor } from 'uci';
 const io = require('pt.io'), config = require('pt.config'), edit = require('pt.edit');
 const path = '/etc/config/argon', tweaker = '/etc/config/podkop-tweaker';
-const sheet = '/www/luci-static/argon/css/cascade.css', cap = 4194304;
+const dir = '/www/luci-static/argon/css/', cap = 4194304;
+const fontImport = '@import url("/luci-static/resources/pt/medeo.css?v=1.1.0"); /* Podkop Tweaker font */\n';
 const start = '/* === Podkop Tweaker Typography === */', end = '/* === End Podkop Tweaker Typography === */';
-const defaults = { profile:'soft', mono_font_size:'13', mono_font_weight:'400', mono_line_height:'1.6',
+const defaults = { profile:'soft', mono_font_size:'15', mono_font_weight:'400', mono_line_height:'1.6',
 	color_success_light:'#00be00', color_error_light:'#ff0000', color_warning_light:'#ff8c42',
 	color_success_dark:'#00ff00', color_error_dark:'#ff8080', color_warning_dark:'#ffbd42' };
-const typography = { font_size:'', font_family:'Google Sans', font_family_custom:'', font_weight:'400',
+const typography = { font_size:'', font_family:'', font_family_custom:'', font_weight:'400',
 	line_height:'', letter_spacing:'', menu_font_size:'', menu_padding:'' };
 const families = {
+	'Medeo Sans':'"Medeo Sans", "Segoe UI", Arial, sans-serif',
 	'Google Sans':'"Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif',
 	'system-ui':'system-ui, -apple-system, sans-serif', Arial:'Arial, Helvetica, sans-serif',
 	Verdana:'Verdana, Geneva, sans-serif', Tahoma:'Tahoma, Geneva, sans-serif',
@@ -31,22 +33,14 @@ function appearance(section, strict) {
 	return result;
 }
 
-// Only small render hints cross rpcd. Mutations independently check committed files.
-function context() {
-	const c = cursor(), app = c.get_all('podkop-tweaker'), argon = c.get_all('argon');
-	let mode = 'normal';
-	for (let name, s in argon ?? {}) if (s['.type'] == 'global') {
-		if (s.mode in ['light','dark']) mode = s.mode;
-		break;
-	}
-	return { mode, appearance: appearance(app?.appearance), showArgon: app?.settings?.show_argon_tab === '1' };
-}
-
 function visible() {
 	return config.disk('podkop-tweaker').sections.settings?.show_argon_tab === '1';
 }
 
 function settings(section) {
+	// A new installation gets the design defaults locally. The empty family
+	// in an existing section explicitly delegates to the theme.
+	section ??= { font_size:'18', font_family:'Medeo Sans' };
 	const s = {};
 	if (section && exists(section,'.type')) assert(section['.type'] === 'typography', 'Unexpected typography section');
 	for (let k, def in typography) {
@@ -59,12 +53,36 @@ function settings(section) {
 	return s;
 }
 
+function family(s) {
+	return s.font_family === 'custom' ? s.font_family_custom : families[s.font_family];
+}
+
+// Only small render hints cross rpcd. Mutations independently check committed files.
+function context() {
+	const c = cursor(), app = c.get_all('podkop-tweaker'), argon = c.get_all('argon');
+	let mode = 'normal';
+	for (let name, s in argon ?? {}) if (s['.type'] == 'global') {
+		if (s.mode in ['light','dark']) mode = s.mode;
+		break;
+	}
+	const result = { mode, appearance: appearance(app?.appearance), showArgon: app?.settings?.show_argon_tab === '1' };
+	// A stale theme sheet must not hide a saved preference on the ten views.
+	// Never pass an unchecked UCI value to a CSS property.
+	try {
+		const s = settings(argon?.typography);
+		result.uiSize = s.font_size;
+		result.uiFamily = family(s) || '';
+	} catch (e) { /* The checked settings endpoint reports invalid configuration. */ }
+	return result;
+}
+
 function block(input) {
 	const s = settings(input), root = [], body = [], menu = [], rows = [start];
-	const family = s.font_family === 'custom' ? s.font_family_custom : families[s.font_family];
+	const font = family(s);
 	if (s.font_size) push(root, `  font-size: ${s.font_size}px;`);
-	if (family) push(root, `  --font-family-sans-serif: ${family};`);
 	if (length(root)) push(rows, ':root {', ...root, '}');
+	// Leave Argon's own font variable available for the Theme default preview.
+	if (font) push(rows, `html, body { font-family: ${font}; }`);
 	if (s.font_weight) push(body, `  font-weight: ${s.font_weight};`);
 	if (s.line_height) push(body, `  line-height: ${s.line_height};`);
 	if (s.letter_spacing) push(body, `  letter-spacing: ${s.letter_spacing}px;`);
@@ -83,19 +101,48 @@ function replaceBlock(raw, css) {
 	return substr(raw,0,a) + (css ?? '') + substr(raw,b + length(end));
 }
 
-function stylesheet() {
-	const raw = io.read(sheet,cap);
+function stylesheet(name) {
+	const raw = io.read(dir + name,cap);
 	assert(length(trim(raw)), 'Empty Argon stylesheet');
 	replaceBlock(raw);
 	return raw;
 }
 
-function inject(s, raw) {
-	raw ??= stylesheet();
-	const candidate = replaceBlock(raw, s ? block(s) : null);
-	assert(length(candidate) <= cap);
-	if (candidate !== raw) io.publish(sheet,candidate,raw,0644);
-	assert(stylesheet() === candidate, 'Cannot confirm Argon stylesheet');
+// Argon 3.2.1 links base and admin directly. Its cascade.css is only a
+// compatibility shim. Older, single-sheet themes still load cascade.css.
+function sheets() {
+	const cascade = stylesheet('cascade.css');
+	if (match(cascade, /@import\s+["']admin\.css[?"']/))
+		return { name:'admin.css', raw:stylesheet('admin.css'), legacy:cascade };
+	return { name:'cascade.css', raw:cascade };
+}
+
+function render(raw, s) {
+	// @import must precede all style rules. Own exactly one marked line
+	// after any @charset and preserve the rest of the upstream bytes.
+	const pos = length(match(raw, /^@charset "[^"]+";\s*/)?.[0] ?? '');
+	const head = substr(raw,0,pos), rest = substr(raw,pos);
+	const prior = match(rest, /^@import url\("\/luci-static\/resources\/pt\/medeo\.css\?v=[0-9.]+"\); \/\* Podkop Tweaker font \*\/\n/)?.[0] ?? '';
+	const body = substr(rest,length(prior));
+	assert(index(body,'/* Podkop Tweaker font */') < 0 && (!prior || index(body,start) >= 0),
+		'Ambiguous typography font import');
+	const next = head + (s?.font_family === 'Medeo Sans' ? fontImport : '') + replaceBlock(body,s ? block(s) : null);
+	assert(length(next) <= cap, 'Oversized Argon stylesheet');
+	return next;
+}
+
+function plan(s, source) {
+	const rows = [{ name:source.name, raw:source.raw, next:render(source.raw,s) }];
+	if (source.legacy != null)
+		push(rows,{ name:'cascade.css', raw:source.legacy, next:render(source.legacy,null) });
+	return rows;
+}
+
+function inject(s, rows) {
+	for (let row in rows ?? plan(s,sheets())) {
+		if (row.next !== row.raw) io.publish(dir + row.name,row.next,row.raw,0644);
+		assert(stylesheet(row.name) === row.next, 'Cannot confirm Argon stylesheet: ' + row.name);
+	}
 }
 
 function read() {
@@ -110,16 +157,18 @@ function available() {
 
 function inspect() {
 	available();
-	const current = read();
-	return { settings:current.settings, stale:index(stylesheet(),start) < 0,
+	const current = read(), source = sheets();
+	const stale = length(filter(plan(current.settings,source), row => row.raw !== row.next)) > 0;
+	return { settings:current.settings, stale, stylesheet:source.name,
 		font_families:sort(keys(families)), config_missing:current.raw == null };
 }
 
 function save(mode, input) {
 	return io.locked('argon-css', () => {
 		available();
-		const prior = read(), css = stylesheet();
-		const s = mode == 'reinject' ? prior.settings : settings(mode == 'reset' ? null : input);
+		const prior = read();
+		const s = mode == 'reinject' ? prior.settings : settings(mode == 'reset' ? {} : input);
+		const css = plan(mode == 'reset' ? null : s,sheets());
 		let changed = false;
 		if (mode != 'reinject') {
 			const changes = {};

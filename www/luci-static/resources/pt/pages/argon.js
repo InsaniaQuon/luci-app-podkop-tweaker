@@ -28,19 +28,22 @@ function markup(info, html) {
 
         <h3>Typography</h3>
         <div style="font-size:13px;color:var(--ps-text-dim);margin-top:12px;margin-bottom:16px;">
-            Changes apply globally to all LuCI pages. Use live preview before saving.
+            Save &amp; Apply changes the font across Argon administration pages.
+            For Tweaker editors and logs, see <a href="#ps-medeo-mono">Medeo Mono settings</a>.
         </div>
 
-        <div class="pts-grid" style="display:grid;grid-template-columns:200px 1fr;gap:12px 20px;align-items:center;font-size:13px;max-width:600px;">
+        <div class="pts-grid">
 
             <label for="ps-font-size">Font Size</label>
             <div style="display:flex;align-items:center;gap:8px;">
-                <input type="range" id="ps-font-size" min="13" max="20" step="1" value="16" style="flex:1;" disabled>
-                <span id="ps-font-size-val" style="min-width:40px;text-align:right;">16px</span>
+                <input type="range" id="ps-font-size" min="13" max="20" step="1" value="18" style="flex:1;" disabled>
+                <span id="ps-font-size-val" style="min-width:40px;text-align:right;">18px</span>
             </div>
 
             <label for="ps-font-family">Font Family</label>
             <select id="ps-font-family" style="width:100%;max-width:250px;" disabled>
+                <option value="">(Theme default)</option>
+                <option value="Medeo Sans">Medeo Sans</option>
                 <option value="Google Sans">Google Sans</option>
                 <option value="system-ui">system-ui</option>
                 <option value="Arial">Arial</option>
@@ -74,10 +77,10 @@ function markup(info, html) {
 
         <h3 style="margin-top:28px;">Sidebar Menu</h3>
         <div style="font-size:13px;color:var(--ps-text-dim);margin-top:12px;margin-bottom:16px;">
-            Adjust sidebar navigation independently from global typography.
+            Menu text scales with the base font size. Menu Padding adjusts the space above and below each link.
         </div>
 
-        <div class="pts-grid" style="display:grid;grid-template-columns:200px 1fr;gap:12px 20px;align-items:center;font-size:13px;max-width:600px;">
+        <div class="pts-grid">
             <label for="ps-menu-font-size">Menu Font Size</label>
             <div style="display:flex;align-items:center;gap:8px;">
                 <input type="range" id="ps-menu-font-size" min="0.7" max="1.2" step="0.05" value="0.9" style="flex:1;" disabled>
@@ -99,58 +102,69 @@ function markup(info, html) {
         </div>
 
         <div class="ps-warning-box" style="margin-top:16px;">
-            <strong>&#9888; Note:</strong> CSS is appended to <code>/www/luci-static/argon/css/cascade.css</code>. After theme update, click "Reinject CSS" to restore.
+            <strong>Note:</strong> If a theme update removes the CSS, use Reinject CSS to reapply your saved settings. Use Save &amp; Apply for edits made here.
         </div>
     </div>
 
     <div class="cbi-section">
         <h3>Tweaker Appearance</h3>
         <p class="ps-appearance-description">Applies to Podkop Tweaker only. Preview changes live; save to use them on every tab. Both profiles use your selected status colors.</p>
-        <div class="pts-grid" style="display:grid;grid-template-columns:200px 1fr;gap:12px 20px;align-items:center;font-size:13px;max-width:600px;">
+        <div class="pts-grid">
             <label for="ps-appearance-profile">Appearance Profile</label>
             <select id="ps-appearance-profile" disabled>
                 <option value="soft">Soft</option>
                 <option value="contrast">High contrast</option>
             </select>
+        </div>
 
-            <label for="ps-mono-size">Monospace Font Size</label>
+        <h4 id="ps-medeo-mono" tabindex="-1">Medeo Mono</h4>
+        <p class="ps-appearance-help">Preview the monospace font below. <strong>Save Appearance</strong> applies it to editors, diffs, logs and DNS chains in Tweaker.</p>
+        <div class="pts-grid" role="group" aria-labelledby="ps-medeo-mono">
+            <label for="ps-mono-size">Font Size</label>
             <div style="display:flex;align-items:center;gap:8px;">
-                <input type="range" id="ps-mono-size" min="12" max="18" step="1" value="13" style="flex:1;" disabled>
-                <span id="ps-mono-size-val" style="min-width:40px;text-align:right;">13px</span>
+                <input type="range" id="ps-mono-size" min="12" max="18" step="1" value="15" style="flex:1;" disabled>
+                <span id="ps-mono-size-val" style="min-width:40px;text-align:right;">15px</span>
             </div>
 
-            <label for="ps-mono-weight">Monospace Font Weight</label>
+            <label for="ps-mono-weight">Font Weight</label>
             <select id="ps-mono-weight" disabled>
                 <option value="400">400 — Regular</option>
                 <option value="500">500 — Medium</option>
             </select>
 
-            <label for="ps-mono-height">Monospace Line Height</label>
+            <label for="ps-mono-height">Line Height</label>
             <div style="display:flex;align-items:center;gap:8px;">
                 <input type="range" id="ps-mono-height" min="1.3" max="1.8" step="0.1" value="1.6" style="flex:1;" disabled>
                 <span id="ps-mono-height-val" style="min-width:40px;text-align:right;">1.6</span>
             </div>
+        </div>
+        <div class="ps-editor-wrap ps-mono-preview">
+            <div class="ps-line-numbers" id="ps-appearance-gutter">1<br>2<br>3<br>4</div>
+            <textarea class="ps-config-editor" id="ps-appearance-editor" readonly aria-label="Medeo Mono preview" spellcheck="false">config settings 'settings'
+    option connection_type 'proxy'
+    option dns_type 'udp'
+    option enabled '1'</textarea>
         </div>
 
         <div class="ps-status-color-header">
             <h4>Status Colors</h4>
             <button class="btn cbi-button" id="ps-colors-reset" disabled>Reset Colors</button>
         </div>
-        <p class="ps-appearance-help">Choose an exact #RRGGBB color for each scheme. Message and diff highlights are derived automatically from these colors.</p>
+        <p class="ps-appearance-help">Choose a #RRGGBB color for each marker. Tweaker uses these colors for borders and highlights in messages, logs and diffs.</p>
         <div class="ps-color-grid">
             <div class="ps-color-row ps-color-head"><span></span><strong>Light theme</strong><strong>Dark theme</strong></div>
             <div class="ps-color-row">
-                <strong>Success / Green</strong>
+                <strong>Success</strong>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Light</span><input type="color" id="ps-color-success-light" aria-label="Success color for light theme" disabled><input type="text" class="ps-color-hex" id="ps-color-success-light-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Light success HEX" autocomplete="off" spellcheck="false" disabled></div>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Dark</span><input type="color" id="ps-color-success-dark" aria-label="Success color for dark theme" disabled><input type="text" class="ps-color-hex" id="ps-color-success-dark-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Dark success HEX" autocomplete="off" spellcheck="false" disabled></div>
             </div>
             <div class="ps-color-row">
-                <strong>Error / Red</strong>
+                <strong>Error</strong>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Light</span><input type="color" id="ps-color-error-light" aria-label="Error color for light theme" disabled><input type="text" class="ps-color-hex" id="ps-color-error-light-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Light error HEX" autocomplete="off" spellcheck="false" disabled></div>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Dark</span><input type="color" id="ps-color-error-dark" aria-label="Error color for dark theme" disabled><input type="text" class="ps-color-hex" id="ps-color-error-dark-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Dark error HEX" autocomplete="off" spellcheck="false" disabled></div>
             </div>
             <div class="ps-color-row">
-                <strong>Warning / Orange</strong>
+                <strong>Warning</strong>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Light</span><input type="color" id="ps-color-warning-light" aria-label="Warning color for light theme" disabled><input type="text" class="ps-color-hex" id="ps-color-warning-light-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Light warning HEX" autocomplete="off" spellcheck="false" disabled></div>
                 <div class="ps-color-field"><span class="ps-color-mode-label">Dark</span><input type="color" id="ps-color-warning-dark" aria-label="Warning color for dark theme" disabled><input type="text" class="ps-color-hex" id="ps-color-warning-dark-hex" maxlength="7" pattern="#[0-9a-fA-F]{6}" placeholder="#RRGGBB" aria-label="Dark warning HEX" autocomplete="off" spellcheck="false" disabled></div>
             </div>
@@ -169,18 +183,11 @@ function markup(info, html) {
                 <div><span class="ps-color-sample-warning" id="ps-color-preview-warning-dark">Update available</span><p class="ps-color-metric" id="ps-color-contrast-warning-dark"></p></div>
             </div>
         </div>
-        <p class="ps-appearance-help">Contrast ratios are shown against the raised/header surface, with and without tinted highlights. The selected color is applied exactly.</p>
+        <p class="ps-appearance-help">Ratios compare each marker color with the plain and tinted preview backgrounds. Status text uses the regular text color.</p>
 
         <div class="ps-appearance-preview">
             <strong>Live preview</strong>
-            <p>Normal text stays comfortable; status colors stay distinct.</p>
-            <div class="ps-editor-wrap">
-                <div class="ps-line-numbers" id="ps-appearance-gutter">1<br>2<br>3<br>4</div>
-                <textarea class="ps-config-editor" id="ps-appearance-editor" readonly aria-label="Monospace preview" spellcheck="false">config settings 'settings'
-    option connection_type 'proxy'
-    option dns_type 'udp'
-    option enabled '1'</textarea>
-            </div>
+            <p>These examples use the current color scheme.</p>
             <div class="ps-appearance-statuses">
                 <span class="ps-status-updated">OK / Running</span>
                 <span class="ps-status-failed">ERROR / Failed</span>
@@ -193,15 +200,9 @@ function markup(info, html) {
             <button class="btn cbi-button" id="ps-appearance-retry" style="display:none;">Retry appearance read</button>
             <span id="ps-appearance-status" style="font-size:12px;">Loading settings...</span>
         </div>
-        <p class="ps-appearance-help">Monospace settings apply to editors, run logs, DNS chains and diff previews. Saved in <code>/etc/config/podkop-tweaker</code>; included in the Tweaker bundle item.</p>
+        <p class="ps-appearance-help">Appearance settings are saved in <code>/etc/config/podkop-tweaker</code> and included in the Tweaker bundle item.</p>
     </div>
-</div>
-
-
-<style>
-.pts-grid label { text-align: right; padding-right: 4px; }
-@media(max-width:640px){#cbi-podkop-tweaker .pts-grid{grid-template-columns:1fr!important}.pts-grid label{text-align:left;padding-right:0}}
-</style>`;
+</div>`;
 }
 
 function mount(PT) {
@@ -209,6 +210,7 @@ function mount(PT) {
     PT.checkStale();
 
     var FONT_FAMILIES = {
+        'Medeo Sans': '"Medeo Sans", "Segoe UI", Arial, sans-serif',
         'Google Sans': '"Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif',
         'system-ui': 'system-ui, -apple-system, sans-serif',
         'Arial': 'Arial, Helvetica, sans-serif',
@@ -285,7 +287,7 @@ function mount(PT) {
         ['font_family', 'font_family_custom'].forEach(function(key) {
             if (source[key] !== undefined && typeof source[key] !== 'string') valid = false;
         });
-        settings.font_family = source.font_family === undefined ? 'Google Sans' : source.font_family;
+        settings.font_family = source.font_family === undefined ? '' : source.font_family;
         settings.font_family_custom = source.font_family_custom === undefined ? '' : source.font_family_custom;
         return valid ? settings : null;
     }
@@ -316,9 +318,8 @@ function mount(PT) {
             els.fontCustom.style.display = 'none';
             els.fontCustomLabel.style.display = 'none';
         }
-        if (familyCss) {
-            document.documentElement.style.setProperty('--font-family-sans-serif', familyCss);
-        }
+        document.documentElement.setAttribute('data-pt-preview', 'true');
+        document.documentElement.style.setProperty('--font-family-sans-serif', familyCss || '');
 
         document.body.style.fontWeight = els.fontWeight.value;
         els.fontWeightVal.textContent = els.fontWeight.value;
@@ -338,6 +339,7 @@ function mount(PT) {
     }
 
     function restoreFromSaved() {
+        document.documentElement.setAttribute('data-pt-preview', 'false');
         document.documentElement.style.fontSize = '';
         document.documentElement.style.setProperty('--font-family-sans-serif', '');
         document.body.style.fontWeight = '';
@@ -353,11 +355,11 @@ function mount(PT) {
 
     function updateCssStatus(stale) {
         if (stale) {
-            els.cssStatus.textContent = '\u26A0 CSS lost after theme update';
+            els.cssStatus.textContent = 'Typography CSS missing or out of date';
             els.cssStatus.style.color = PT.color('warning');
             els.reinjectBtn.style.display = 'inline-block';
         } else {
-            els.cssStatus.textContent = '\u2713 CSS active';
+            els.cssStatus.textContent = 'CSS installed';
             els.cssStatus.style.color = PT.color('success');
             els.reinjectBtn.style.display = 'none';
         }
@@ -383,7 +385,7 @@ function mount(PT) {
             els.fontSize.value = s.font_size;
             // Unknown stored families are retained, never silently replaced by
             // the first dropdown option; option text is not HTML.
-            if (s.font_family !== 'custom' && !Object.prototype.hasOwnProperty.call(FONT_FAMILIES, s.font_family)) {
+            if (!Array.from(els.fontFamily.options).some(option => option.value === s.font_family)) {
                 var option = document.createElement('option');
                 option.value = s.font_family; option.textContent = s.font_family || '(Theme default)';
                 els.fontFamily.appendChild(option);
@@ -444,7 +446,7 @@ function mount(PT) {
 
     els.resetBtn.addEventListener('click', function() {
         if (!typographyReady || typographyBusy || typographyLoading) return;
-        if (!confirm('Reset all typography settings to defaults?')) return;
+        if (!confirm('Return to Argon’s default typography and remove the custom CSS? Tweaker appearance settings are separate.')) return;
         typographyBusy = true;
         typographyControls();
         els.status.textContent = 'Resetting...';
@@ -569,7 +571,7 @@ function mount(PT) {
         colorControls.forEach(function(control) {
             var ratios = PT.colorContrast(settings[control.key], css.getPropertyValue('--ps-color-preview-bg-' + control.scheme).trim(),
                 css.getPropertyValue('--ps-' + control.role + '-' + control.scheme + '-alpha'));
-            control.metric.textContent = ratios ? 'Contrast: ' + ratios.plain.toFixed(2) + ':1; tinted: ' + ratios.tinted.toFixed(2) + ':1' : '';
+            control.metric.textContent = ratios ? 'Marker: ' + ratios.plain.toFixed(2) + ':1; tinted: ' + ratios.tinted.toFixed(2) + ':1' : '';
         });
         appearance.sizeVal.textContent = settings.mono_font_size + 'px';
         appearance.heightVal.textContent = settings.mono_line_height;
@@ -633,7 +635,7 @@ function mount(PT) {
 
     function saveAppearance(reset) {
         if (!appearanceReady || appearanceSaving || appearanceLoading) return;
-        if (reset && !confirm('Reset Tweaker appearance to the soft profile and default monospace settings?')) return;
+        if (reset && !confirm('Restore the soft profile and default Medeo Mono settings? Your status colors will stay the same.')) return;
         if (!reset && !colorsValid()) { markAppearancePreview(); return; }
         appearanceBusy(true);
         appearance.status.textContent = reset ? 'Resetting...' : 'Saving...';

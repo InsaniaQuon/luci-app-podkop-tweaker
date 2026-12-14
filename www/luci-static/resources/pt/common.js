@@ -487,12 +487,12 @@ function initialize(PT) {
 
 	PT.applyAppearance = function (settings) {
 		settings = settings || {};
-		var size = String(settings.mono_font_size || '13');
+		var size = String(settings.mono_font_size || '15');
 		var weight = String(settings.mono_font_weight || '400');
 		var height = String(settings.mono_line_height || '1.6');
 		var clean = {
 			profile: settings.profile === 'contrast' ? 'contrast' : 'soft',
-			mono_font_size: /^(1[2-8])$/.test(size) ? size : '13',
+			mono_font_size: /^(1[2-8])$/.test(size) ? size : '15',
 			mono_font_weight: /^(400|500)$/.test(weight) ? weight : '400',
 			mono_line_height: /^1\.[3-8]$/.test(height) ? height : '1.6'
 		};
@@ -833,8 +833,10 @@ function initialize(PT) {
 	};
 
 	PT._diffRows = function (oldText, newText) {
-		var oldLines = oldText.split('\n');
-		var newLines = newText.split('\n');
+		var limit = 100000;
+		var oldLines = oldText.split('\n', limit + 1);
+		var newLines = newText.split('\n', limit + 1);
+		if (oldLines.length > limit || newLines.length > limit) return { incomplete:true };
 		var rows = [];
 		var added = 0, removed = 0;
 		var MAX_CELLS = 4000000;
@@ -853,40 +855,36 @@ function initialize(PT) {
 		var n = endOld - pre, m = endNew - pre;
 		var i, j;
 
-		if (n === 0 || m === 0 || n * m > MAX_CELLS) {
+		if (n === 0 || m === 0) {
 			for (i = 0; i < n; i++) delRow(pre + i + 1, oldLines[pre + i]);
 			for (j = 0; j < m; j++) addRow(pre + j + 1, newLines[pre + j]);
 		} else {
-			var a = oldLines.slice(pre, endOld);
-			var b = newLines.slice(pre, endNew);
-			var lcs = [];
-			for (i = 0; i <= n; i++) lcs.push(new Array(m + 1));
-			for (i = n - 1; i >= 0; i--) {
-				for (j = m - 1; j >= 0; j--) {
-					if (a[i] === b[j]) lcs[i][j] = 1 + (lcs[i + 1][j + 1] || 0);
-					else {
-						var down = lcs[i + 1][j] || 0;
-						var right = lcs[i][j + 1] || 0;
-						lcs[i][j] = down >= right ? down : right;
-					}
+			// A path with d insertions/deletions cannot leave the diagonal
+			// band of radius d. Accept a banded result only with this proof.
+			const full = (n + 1) * (m + 1) <= MAX_CELLS;
+			const radius = full ? Math.max(n, m) : Math.floor((MAX_CELLS / (n + 1) - 1) / 2);
+			if (Math.abs(n - m) > radius) return { incomplete:true };
+			const width = full ? m + 1 : radius * 2 + 1;
+			const distance = new Uint32Array((n + 1) * width);
+			const pos = (x,y) => x * width + (full ? y : y - x + radius);
+			const cost = (x,y) => Math.abs(x - y) > radius ? n + m + 1 : distance[pos(x,y)];
+			for (i = n; i >= 0; i--) {
+				for (j = Math.min(m, i + radius); j >= Math.max(0, i - radius); j--) {
+					distance[pos(i,j)] = i === n ? m - j : j === m ? n - i :
+						oldLines[pre + i] === newLines[pre + j] ? cost(i + 1,j + 1) :
+						1 + Math.min(cost(i + 1,j),cost(i,j + 1));
 				}
 			}
+			if (!full && cost(0,0) > radius) return { incomplete:true };
 			i = 0; j = 0;
-			var ops = [];
-			while (i < n && j < m) {
-				if (a[i] === b[j]) { ops.push('='); i++; j++; }
-				else if ((lcs[i + 1][j] || 0) >= (lcs[i][j + 1] || 0)) { ops.push('-'); i++; }
-				else { ops.push('+'); j++; }
-			}
-			while (i < n) { ops.push('-'); i++; }
-			while (j < m) { ops.push('+'); j++; }
-
-			i = 0; j = 0;
-			for (var q = 0; q < ops.length; q++) {
-				var op = ops[q];
-				if (op === '=') { sameRow(pre + j + 1, b[j]); i++; j++; }
-				else if (op === '-') { delRow(pre + i + 1, a[i]); i++; }
-				else { addRow(pre + j + 1, b[j]); j++; }
+			while (i < n || j < m) {
+				if (i < n && j < m && oldLines[pre + i] === newLines[pre + j]) {
+					sameRow(pre + j + 1, newLines[pre + j]); i++; j++;
+				} else if (j === m || (i < n && cost(i + 1,j) <= cost(i,j + 1))) {
+					delRow(pre + i + 1, oldLines[pre + i]); i++;
+				} else {
+					addRow(pre + j + 1, newLines[pre + j]); j++;
+				}
 			}
 		}
 
@@ -909,6 +907,10 @@ function initialize(PT) {
 		var out = [];
 		var i = 0, len = rows.length;
 		while (i < len) {
+			if (out.length >= 4000) {
+				out.push('<div class="ps-diff-skip">Preview truncated — more rows not shown.</div>');
+				break;
+			}
 			if (!collapsed || rows[i].t !== 'same') { out.push(lineHtml(rows[i])); i++; continue; }
 			var start = i;
 			while (i < len && rows[i].t === 'same') i++;
@@ -929,6 +931,8 @@ function initialize(PT) {
 	PT.editorPage = function (cfg) {
 		var g = function (id) { return document.getElementById(id); };
 		var editor = g('ps-config-editor');
+		var pathLabel = g('ps-config-path');
+		var pathFallback = pathLabel && pathLabel.textContent;
 		var lineNums = g('ps-line-numbers');
 		var saveBtn = g('ps-config-save');
 		var undoBtn = g('ps-config-undo');
@@ -989,8 +993,29 @@ function initialize(PT) {
 			updateLineNumbers();
 		}
 
+		// Track the visible caret without rebuilding the gutter on scroll.
+		var caretOffset = -1, caretLine = 0;
+		function paintCaret(event) {
+			if (event && event.type === 'input') caretOffset = -1;
+			if (document.activeElement !== editor || editor.selectionStart !== editor.selectionEnd) {
+				editor.classList.remove('ps-caret-line');
+				return;
+			}
+			if (editor.selectionStart !== caretOffset) {
+				caretOffset = editor.selectionStart;
+				caretLine = 0;
+				const value = editor.value;
+				for (let i = value.indexOf('\n'); i >= 0 && i < caretOffset; i = value.indexOf('\n', i + 1)) caretLine++;
+			}
+			var css = window.getComputedStyle(editor);
+			var top = parseFloat(css.paddingTop) + caretLine * parseFloat(css.lineHeight) - editor.scrollTop;
+			editor.style.setProperty('--caret-top', top + 'px');
+			editor.classList.add('ps-caret-line');
+		}
+		['focus','blur','selectionchange','keyup','click','input'].forEach(type => editor.addEventListener(type, paintCaret));
 		editor.addEventListener('scroll', function () {
 			lineNums.scrollTop = editor.scrollTop;
+			paintCaret();
 		});
 
 		var watcher = PT.statusWatcher(cfg.urls.status, statusDot, statusText,
@@ -1122,6 +1147,10 @@ function initialize(PT) {
 					return;
 				}
 				originalContent = xhr.responseText;
+				if (pathLabel) {
+					var path = xhr.getResponseHeader('X-PT-Config-Path');
+					pathLabel.textContent = path && path.startsWith('/') ? path : pathFallback;
+				}
 				if (!options || !options.preserveDraft) editor.value = originalContent;
 				isDirty = editor.value !== originalContent;
 				readReady = true;
@@ -1425,8 +1454,12 @@ function initialize(PT) {
 
 		function renderDiffPreview() {
 			if (diffCache.old !== originalContent || diffCache.cur !== editor.value) {
-				var d = PT._diffRows(originalContent, editor.value);
-				diffCache = { old: originalContent, cur: editor.value, rows: d.rows, added: d.added, removed: d.removed, total: d.total };
+				diffCache = { old: originalContent, cur: editor.value, ...PT._diffRows(originalContent, editor.value) };
+			}
+			if (diffCache.incomplete) {
+				g('ps-diff-stats').textContent = 'Comparison incomplete — too many lines or changes for the preview.';
+				g('ps-diff-body').textContent = 'No reliable diff available. Your draft is unchanged.';
+				return;
 			}
 			g('ps-diff-stats').textContent = diffCache.added + ' added, ' + diffCache.removed + ' removed (' + diffCache.total + ' lines total)';
 			g('ps-diff-body').innerHTML = PT._renderRows(diffCache.rows, diffToggle.checked);

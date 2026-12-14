@@ -30,13 +30,39 @@ function header(info, base, current) {
 		context.setAttribute('data-' + k.replace('mono_font_', 'mono_').replaceAll('_', '-'), v);
 	const items = Object.keys(tabs).filter(key => key !== 'argon' || info.showArgon).map(key =>
 		E('li', { class: current === key ? 'cbi-tab' : 'cbi-tab-disabled' }, [
-			E('a', { href: base + '/' + key }, tabs[key])
+			E('a', { href: base + '/' + key, ...(current === key ? { 'aria-current':'page' } : {}) }, tabs[key])
 		]));
 	const reload = E('button', { type: 'button', class: 'btn cbi-button', click: () => location.reload() }, 'Reload');
 	return [context, E('ul', { class: 'cbi-tabmenu' }, items),
 		E('div', { class: 'ps-stale-banner', id: 'ps-stale-banner' }, [
-			document.createTextNode('Page shows cached version. Updated version available. '), reload
+			document.createTextNode('The installed Tweaker version has changed. Reload this page before continuing. '), reload
 		])];
+}
+
+function applyLayout(root, info) {
+	const html = document.documentElement;
+	if (info.uiSize) {
+		html.style.setProperty('--ps-base-size', info.uiSize + 'px');
+		root.setAttribute('data-pt-size', info.uiSize);
+	}
+	if (typeof info.uiFamily === 'string')
+		html.style.setProperty('--ps-interface-font', info.uiFamily || 'var(--font-family-sans-serif, inherit)');
+
+	const tabs = root.querySelector('.cbi-tabmenu');
+	function revealTab() {
+		if (!tabs.isConnected) return;
+		const item = tabs.querySelector('.cbi-tab').getBoundingClientRect();
+		const track = tabs.getBoundingClientRect();
+		if (item.left < track.left || item.right > track.right)
+			tabs.scrollLeft += item.left - track.left - (track.width - item.width) / 2;
+	}
+	if (typeof ResizeObserver !== 'undefined') {
+		const observer = new ResizeObserver(revealTab);
+		observer.observe(tabs);
+		observer.observe(tabs.querySelector('.cbi-tab'));
+		document.fonts.ready.then(revealTab);
+		window.addEventListener('pagehide', () => observer.disconnect(), { once:true });
+	}
 }
 
 function html(value) {
@@ -82,6 +108,7 @@ return view.extend({
 		// LuCI attaches the returned view after render(). Bind only to this mounted view.
 		requestAnimationFrame(() => {
 			if (!root.isConnected) return;
+			applyLayout(root, info);
 			common.initialize(PT);
 			jobs.install(PT, ['diag_dns','diag_proxy','diag_e2e','diag_dns_round','dns_observation_start',
 				'dns_observation_results','subscription_attach','update_all_subs','check_updates','engine_update','update_start',

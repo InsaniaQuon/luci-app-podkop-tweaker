@@ -44,7 +44,7 @@ function markup(info, html) {
                 <div class="ps-auto-status" id="ps-auto-status" aria-live="polite">Loading auto-update status...</div>
 
                 <div class="ps-warning-box">
-                    <strong>&#9888; Info:</strong> Attach a subscription URL to each proxy slot. When you update a subscription, the proxy link will be replaced with the selected server from the subscription response. A backup is created automatically before each change.
+                    <strong>Info:</strong> Use Attach subscription or Change to choose a proxy. Change also shows the full URL. Update requires a unique match in the feed. Detach keeps the current proxy link. Only a link change triggers a Podkop backup and restart.
                 </div>
             </div>
         </div>
@@ -70,7 +70,7 @@ function markup(info, html) {
                     <span class="ps-log-settings-status" id="ps-log-settings-status"></span>
                 </div>
                 <div class="ps-log-settings-note">
-                    <strong>&#9888; Note:</strong> The log panel has a fixed height. Displaying many entries with details may require scrolling. On smaller screens or with browser zoom enabled, the layout may shift — reduce the number of displayed entries if needed.
+                    <strong>Note:</strong> The entry count changes the view immediately. Save remembers it without changing the schedule. Full Log appears when more entries are available.
                 </div>
                 <div class="ps-sysinfo-error" id="ps-log-error" role="status" style="display:none;"></div>
                 <div class="ps-log-viewer-wrap" id="ps-log-wrap">
@@ -85,7 +85,7 @@ function markup(info, html) {
     <div class="ps-modal-content ps-modal-wide">
         <h3 id="ps-sub-modal-title">Attach Subscription</h3>
         <div class="ps-sub-url-row">
-            <input type="text" id="ps-sub-url" class="ps-sub-url-input" placeholder="Subscription URL..." />
+            <input type="text" id="ps-sub-url" class="ps-sub-url-input" placeholder="Subscription URL..." autocomplete="off" spellcheck="false" />
             <button class="btn cbi-button cbi-button-apply" id="ps-sub-fetch-btn">Fetch</button>
         </div>
         <div class="ps-sub-fetch-status" id="ps-sub-fetch-status"></div>
@@ -139,10 +139,12 @@ function mount(PT) {
     // Only presentation expires on hide; sent mutations and slot watchers keep
     // their own operation gates until completion or an explicit unknown result.
     var modalGeneration = 0;
+    var slotTargets = [];
     var busySlots = {};
     var slotNotices = {};
     var allPending = false;
-    var optionsLoaded = false;
+    var optionsLoaded = false, optionsGeneration = 0, stateGeneration = 0;
+    var logCount = document.getElementById('ps-log-display-count'), countEdited = false;
     var lastGlobalOutcome = null;
 
     function showNotice(el, text, role, details) {
@@ -297,11 +299,23 @@ function mount(PT) {
             + '&previous_url=' + encodeURIComponent(url || '') + '&previous_name=' + encodeURIComponent(name || '');
     }
 
+    function feedLabel(raw) {
+        // URL() alone also accepts malformed inputs such as https:///token.
+        if (typeof raw === 'string' && /^https?:\/\/[^/?#\\\s]+(?:[/?#]|$)/i.test(raw)) {
+            try {
+                var url = new URL(raw);
+                return url.protocol + '//' + url.hostname + '/...';
+            } catch (e) { /* Never fall back to displaying the raw feed. */ }
+        }
+        return 'Subscription URL hidden';
+    }
+
     function slotBusy(section, index, busy) {
         var key = section + ':' + index;
         if (busy) busySlots[key] = true; else delete busySlots[key];
-        contentEl.querySelectorAll('[data-section]').forEach(function(btn) {
-            btn.disabled = allPending || !!busySlots[btn.getAttribute('data-section') + ':' + btn.getAttribute('data-index')];
+        contentEl.querySelectorAll('[data-sub-slot]').forEach(function(btn) {
+            var target = slotTargets[btn.getAttribute('data-sub-slot')];
+            btn.disabled = allPending || !target || !!busySlots[target.section + ':' + target.index];
         });
         updateAllBtn.disabled = allPending || Object.keys(busySlots).length > 0;
     }
@@ -337,15 +351,17 @@ function mount(PT) {
 
         if (!data.sections || data.sections.length === 0) {
             contentEl.innerHTML = '<p>No proxy sections found in Podkop config.</p>';
+            slotTargets = [];
             return;
         }
 
-        var html = '';
+        var html = '', targets = [];
         for (var s = 0; s < data.sections.length; s++) {
-            html += buildSectionHTML(data.sections[s]);
+            html += buildSectionHTML(data.sections[s], targets);
         }
 
         contentEl.innerHTML = html;
+        slotTargets = targets;
         slotBusy('', -1, false);
         renderSlotNotices();
     }
@@ -358,7 +374,9 @@ function mount(PT) {
     }
 
     function fetchState(cb) {
+        var generation = ++stateGeneration;
         PT.getJson(PT.urls.state, function(data, status) {
+            if (generation !== stateGeneration) return;
             // luci.jsonc emits {} for an empty Lua array. Accept it only with
             // the server's explicit zero count, including a removed section.
             function empty(value) {
@@ -393,6 +411,8 @@ function mount(PT) {
         });
     }
 
+    // Every read returns the whole inventory, including changes to unrelated
+    // slots. A later slot completion can supersede an earlier full refresh.
     function loadStateSilent() {
         fetchState(function(data, status) {
             if (data) {
@@ -401,25 +421,22 @@ function mount(PT) {
             }
             else {
                 var message = status ? 'Cannot refresh sections (HTTP ' + status + ')' : 'Cannot refresh sections: network error';
+                if (loadingEl.style.display === 'block') renderError(message);
                 if (lastGlobalOutcome) showNotice(globalStatus, lastGlobalOutcome.text + ' ' + message, 'error', lastGlobalOutcome.details);
                 else setGlobalStatus(message, 'error');
             }
         });
     }
 
-    function loadSectionState(sectionName) {
-        fetchState(function(data) {
-            if (!data || !data.sections) return;
-            for (var s = 0; s < data.sections.length; s++) {
-                if (data.sections[s].name === sectionName) {
-                    renderSingleSection(data.sections[s]);
-                    break;
-                }
-            }
-        });
-    }
+    function buildSectionHTML(sec, targets) {
+        // Keep the exact association in this render's snapshot, out of the
+        // markup. A live slot and an unresolved record can share an index.
+        function targetAttr(index, url, owner) {
+            var id = targets.length;
+            targets.push({ section: sec.name, index: index, url: url, owner: owner });
+            return ' data-sub-slot="' + id + '"';
+        }
 
-    function buildSectionHTML(sec) {
         var typeLabel = sec.proxy_config_type === 'url' ? 'Single URL'
             : sec.proxy_config_type === 'urltest' ? 'URLTest'
             : sec.proxy_config_type === 'selector' ? 'Selector' : PT.escapeHtml(sec.proxy_config_type);
@@ -439,7 +456,8 @@ function mount(PT) {
             var slot = sec.slots[i];
             var p = slot.proxy || {};
             var sub = slot.subscription;
-            var ownerAttr = ' data-owner="' + PT.escapeAttr(ownerFields(p.link, sub && sub.binding_id, sub && sub.subscription_url, sub && sub.proxy_name)) + '"';
+            var url = sub && sub.subscription_url;
+            var target = targetAttr(slot.index, url, ownerFields(p.link, sub && sub.binding_id, url, sub && sub.proxy_name));
 
             html += '<div class="ps-sub-slot">';
             html += '<div class="ps-sub-slot-info">';
@@ -452,46 +470,29 @@ function mount(PT) {
             html += '</div>';
 
             html += '<div class="ps-sub-slot-sub">';
-            if (sub && sub.subscription_url) {
-                var shortUrl = sub.subscription_url.length > 50
-                    ? sub.subscription_url.substring(0, 47) + '...' : sub.subscription_url;
-                html += '<span class="ps-sub-linked">Sub: ' + PT.escapeHtml(shortUrl) + '</span>';
-                html += '<button class="btn cbi-button ps-sub-btn-update"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Update</button>';
-                html += '<button class="btn cbi-button ps-sub-btn-change"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '" data-url="' + PT.escapeAttr(sub.subscription_url) + '">Change</button>';
-                html += '<button class="btn cbi-button ps-sub-btn-detach"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Detach</button>';
+            if (url) {
+                html += '<span class="ps-sub-linked">' + PT.escapeHtml(feedLabel(url)) + '</span>';
+                html += '<button class="btn cbi-button ps-sub-btn-update"' + target + '>Update</button>';
+                html += '<button class="btn cbi-button ps-sub-btn-change"' + target + '>Change</button>';
+                html += '<button class="btn cbi-button ps-sub-btn-detach"' + target + '>Detach</button>';
             } else {
                 html += '<span class="ps-sub-unlinked">Subscription: not set</span>';
-                html += '<button class="btn cbi-button cbi-button-apply ps-sub-btn-attach"' + ownerAttr + ' data-section="' + PT.escapeAttr(sec.name) + '" data-index="' + slot.index + '">Attach subscription</button>';
+                html += '<button class="btn cbi-button cbi-button-apply ps-sub-btn-attach"' + target + '>Attach subscription</button>';
             }
             html += '<span class="ps-sub-slot-status" id="ps-slot-status-' + PT.escapeAttr(sec.name) + '-' + slot.index + '"></span>';
             html += '</div>';
             html += '</div>';
         }
         unresolved.forEach(function(record) {
-            var label = record.name || record.url;
+            var label = record.name && record.name !== record.url ? record.name : feedLabel(record.url);
+            var target = targetAttr(Number(record.index), record.url, '&unresolved=1'
+                + ownerFields('', record.binding, record.url, record.name));
             html += '<div class="ps-sub-slot ps-sub-unresolved"><span>Unresolved: ' + PT.escapeHtml(label) + '</span>'
                 + '<button type="button" class="btn cbi-button ps-sub-btn-detach" aria-label="Detach '
-                + PT.escapeAttr(label) + '" data-section="' + PT.escapeAttr(sec.name)
-                + '" data-index="' + Number(record.index) + '" data-owner="' + PT.escapeAttr('&unresolved=1'
-                    + ownerFields('', record.binding, record.url, record.name)) + '">Detach</button></div>';
+                + PT.escapeAttr(label) + '"' + target + '>Detach</button></div>';
         });
         html += '</div>';
         return html;
-    }
-
-    function renderSingleSection(sec) {
-        var sections = contentEl.querySelectorAll('.ps-sub-section');
-        for (var i = 0; i < sections.length; i++) {
-            var nameEl = sections[i].querySelector('.ps-sub-section-name');
-            if (nameEl && nameEl.textContent === sec.name) {
-                var temp = document.createElement('div');
-                temp.innerHTML = buildSectionHTML(sec);
-                sections[i].parentNode.replaceChild(temp.firstChild, sections[i]);
-                slotBusy('', -1, false);
-                renderSlotNotices();
-                return;
-            }
-        }
     }
 
     function setSlotStatus(section, index, text, color, details) {
@@ -499,23 +500,20 @@ function mount(PT) {
         showNotice(document.getElementById('ps-slot-status-' + section + '-' + index), text, color, details);
     }
 
-    // Event delegation: a single listener on the container survives per-section
-    // re-renders (renderSingleSection) without stacking duplicate handlers.
+    // Keep one listener across inventory refreshes.
     contentEl.addEventListener('click', function(e) {
-        var btn = e.target.closest ? e.target.closest('[data-section]') : null;
+        var btn = e.target.closest ? e.target.closest('[data-sub-slot]') : null;
         if (!btn || !contentEl.contains(btn)) return;
         e.preventDefault();
-        var section = btn.getAttribute('data-section');
-        var index = parseInt(btn.getAttribute('data-index'), 10);
-        var url = btn.getAttribute('data-url') || '';
-        var owner = btn.getAttribute('data-owner') || '';
+        var target = slotTargets[btn.getAttribute('data-sub-slot')];
+        if (!target) return;
 
         if (btn.classList.contains('ps-sub-btn-attach') || btn.classList.contains('ps-sub-btn-change')) {
-            openModal(section, index, url, owner);
+            openModal(target.section, target.index, target.url, target.owner);
         } else if (btn.classList.contains('ps-sub-btn-update')) {
-            doUpdate(section, index, owner);
+            doUpdate(target.section, target.index, target.owner);
         } else if (btn.classList.contains('ps-sub-btn-detach')) {
-            doDetach(section, index, owner);
+            doDetach(target.section, target.index, target.owner);
         }
     });
 
@@ -539,6 +537,7 @@ function mount(PT) {
         ++modalGeneration;
         currentSection = null;
         currentIndex = -1;
+        subUrlInput.value = modalOwner = fetchedUrl = '';
         fetchedProxies = [];
         subProxiesEl.style.display = 'none';
         subProxyList.innerHTML = '';
@@ -648,7 +647,7 @@ function mount(PT) {
             if (operationPartial(data)) text = 'Partial result: ' + text;
             var details = role === 'error' || role === 'warning' ? mutationDetails(data, error, result) : null;
             report(text + journal, role, details);
-            loadSectionState(section);
+            loadStateSilent();
             loadUpdateLog();
         }
 
@@ -676,7 +675,7 @@ function mount(PT) {
         if (applied || unknown) globalOutcome(text, role, details);
         setSlotStatus(section, index, text, role, details);
         if (modal && generation === modalGeneration) showNotice(subFetchStatus, text, role, details);
-        if (applied || unknown) { loadSectionState(section); loadUpdateLog(); }
+        if (applied || unknown) { loadStateSilent(); loadUpdateLog(); }
     }
 
     function doAttach(section, index, subUrl, proxy) {
@@ -722,8 +721,8 @@ function mount(PT) {
                 if (!error && data && data.success === true && !unknown) {
                     var journal = journalNotice(data);
                     var role = operationFailure(data) ? 'error' : journal ? 'warning' : 'success';
-                      notice('Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
-                    if (unresolved) loadStateSilent(); else loadSectionState(section);
+                    notice('Subscription association removed; proxy link retained.' + journal, role, journal ? mutationDetails(data, error) : null);
+                    loadStateSilent();
                 } else {
                     var message = unknown ? (data && data.applied === true ? 'Detach applied; finishing result unknown. ' : 'Detach result unknown. ') + 'Inspect sections and reload before another change.' :
                         data && data.applied === true ? 'Detach was applied, but finishing failed.' : data && data.error || error && error.message || 'Invalid response';
@@ -732,7 +731,7 @@ function mount(PT) {
                     notice(message, role, details);
                     if (unknown || data && data.applied === true) {
                         globalOutcome(message, role, details);
-                        loadSectionState(section); loadUpdateLog();
+                        loadStateSilent(); loadUpdateLog();
                     }
                 }
             });
@@ -740,7 +739,9 @@ function mount(PT) {
 
     // === Options ===
     function loadOptions() {
+        var generation = ++optionsGeneration;
         PT.getJson(PT.urls.settings_read, function(r) {
+            if (generation !== optionsGeneration) return;
             if (r && !r.error && typeof r.auto_update_interval === 'number' && typeof r.auto_update_start === 'string'
                 && typeof r.auto_update_on_restart === 'boolean' && typeof r.log_display_count === 'number') renderOptions(r);
             else { optionsContainer.style.display = ''; PT.setErr(optionsContainer, 'Cannot load options. Use Refresh Sections to retry.'); }
@@ -756,31 +757,26 @@ function mount(PT) {
         var cronEnabled = interval > 0;
         var showStyle = cronEnabled ? '' : 'display:none';
 
-        var logSel = document.getElementById('ps-log-display-count');
-        if (logSel) {
-            for (var i = 0; i < logSel.options.length; i++) {
-                if (parseInt(logSel.options[i].value) === logDisplay) {
-                    logSel.selectedIndex = i; break;
-                }
-            }
+        if (!countEdited && Array.from(logCount.options).some(option => Number(option.value) === logDisplay)) {
+            logCount.value = String(logDisplay);
+            renderRecent();
         }
 
         var html = '<div class="ps-options-block">';
         html += '<h4>Auto-Update</h4>';
         html += '<div class="ps-options-row">';
         html += '<input type="checkbox" id="ps-opt-cron"' + (cronEnabled ? ' checked' : '') + ' />';
-        html += '<label for="ps-opt-cron">Every</label>';
+        html += '<label for="ps-opt-cron">Scheduled updates<span id="ps-opt-every" style="' + showStyle + '"> every</span></label>';
         html += '<input type="text" id="ps-opt-interval" value="' + (cronEnabled ? interval : 6) + '" placeholder="6" style="' + showStyle + '" />';
         html += '<span id="ps-opt-cron-fields" style="' + showStyle + '">hours starting at</span>';
         html += '<input type="text" id="ps-opt-start" value="' + PT.escapeAttr(startVal) + '" placeholder="02:30" style="' + showStyle + '" />';
-        html += '<span id="ps-opt-cron-msk" style="' + showStyle + '">(MSK, daily)</span>';
         html += '</div>';
         html += '<div class="ps-options-row" style="font-size:12px;color:var(--ps-text-dim);margin-bottom:0">';
         html += '<span id="ps-cron-preview" style="margin-left:22px"></span>';
         html += '</div>';
         html += '<div class="ps-options-row">';
         html += '<input type="checkbox" id="ps-opt-restart"' + (restartVal ? ' checked' : '') + ' />';
-        html += '<label for="ps-opt-restart">Auto-update on WAN connect</label>';
+        html += '<label for="ps-opt-restart">Auto-update 30 seconds after WAN connects</label>';
         html += '</div>';
         html += '<div class="ps-options-spacer"></div>';
         html += '<div class="ps-options-row">';
@@ -793,7 +789,7 @@ function mount(PT) {
         optionsContainer.style.display = '';
 
         function toggleCronFields(show) {
-            var els = ['ps-opt-interval', 'ps-opt-cron-fields', 'ps-opt-start', 'ps-opt-cron-msk'];
+            var els = ['ps-opt-every', 'ps-opt-interval', 'ps-opt-cron-fields', 'ps-opt-start'];
             for (var i = 0; i < els.length; i++) {
                 var el = document.getElementById(els[i]);
                 if (el) el.style.display = show ? '' : 'none';
@@ -805,63 +801,45 @@ function mount(PT) {
             updateCronPreview();
         });
 
+        function readSchedule() {
+            if (!document.getElementById('ps-opt-cron').checked) return { interval: 0, start: '' };
+            var interval = document.getElementById('ps-opt-interval').value.trim();
+            var start = document.getElementById('ps-opt-start').value.trim();
+            if (!/^\d+$/.test(interval) || +interval < 1 || +interval > 24)
+                return { error: 'Enter a whole number of hours from 1 to 24.' };
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start))
+                return { error: 'Enter router time as HH:MM (00:00–23:59).' };
+            return { interval: Number(interval), start: start };
+        }
+
         function updateCronPreview() {
             var preview = document.getElementById('ps-cron-preview');
-            if (!preview) return;
-            var cronCb = document.getElementById('ps-opt-cron');
-            if (!cronCb || !cronCb.checked) { preview.textContent = ''; return; }
-            var interval = parseInt(document.getElementById('ps-opt-interval').value) || 6;
-            if (interval < 1) interval = 1;
-            if (interval > 24) interval = 24;
-            var start = document.getElementById('ps-opt-start').value || '00:00';
-            var m = start.match(/^(\d{1,2}):(\d{2})$/);
-            if (!m) { preview.textContent = 'Invalid time format (use HH:MM)'; return; }
-            var startMin = parseInt(m[1]) * 60 + parseInt(m[2]);
-            if (startMin >= 1440) startMin = 0;
+            var schedule = readSchedule();
+            if (!schedule.interval) { preview.textContent = schedule.error || ''; return; }
             var times = [];
-            for (var t = startMin; t < 1440; t += interval * 60) {
-                var hh = Math.floor(t / 60);
-                var mm = t % 60;
-                times.push(String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'));
-            }
-            preview.textContent = 'every ' + interval + 'h from ' + start + ' \u2192 ' + times.join(', ');
+            for (var h = Number(schedule.start.slice(0, 2)); h < 24; h += schedule.interval)
+                times.push(String(h).padStart(2, '0') + schedule.start.slice(2));
+            preview.textContent = 'Daily (router time): ' + times.join(', ');
         }
 
         document.getElementById('ps-opt-interval').addEventListener('input', updateCronPreview);
-        document.getElementById('ps-opt-start').addEventListener('input', updateCronPreview);
-        updateCronPreview();
-
         document.getElementById('ps-opt-start').addEventListener('input', function() {
             this.value = this.value.replace(/[^\d:]/g, '');
+            updateCronPreview();
         });
+        updateCronPreview();
 
         document.getElementById('ps-opt-save').addEventListener('click', function() {
             var save = this;
             if (save.disabled) return;
-            var cronChecked = document.getElementById('ps-opt-cron').checked;
-            var intervalVal = parseInt(document.getElementById('ps-opt-interval').value, 10);
-            var startInput = document.getElementById('ps-opt-start').value.trim();
+            var schedule = readSchedule();
             var restartChecked = document.getElementById('ps-opt-restart').checked;
             var statusEl = document.getElementById('ps-opt-status');
 
-            if (cronChecked) {
-                if (isNaN(intervalVal) || intervalVal < 1 || intervalVal > 24) {
-                    statusEl.textContent = 'Interval must be 1-24 hours';
-                    statusEl.style.color = PT.color('error');
-                    return;
-                }
-                if (!/^\d{2}:\d{2}$/.test(startInput)) {
-                    statusEl.textContent = 'Invalid time format (HH:MM)';
-                    statusEl.style.color = PT.color('error');
-                    return;
-                }
-                var hh = parseInt(startInput.split(':')[0], 10);
-                var mm = parseInt(startInput.split(':')[1], 10);
-                if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
-                    statusEl.textContent = 'Invalid time (HH: 00-23, MM: 00-59)';
-                    statusEl.style.color = PT.color('error');
-                    return;
-                }
+            if (schedule.error) {
+                statusEl.textContent = schedule.error;
+                statusEl.style.color = PT.color('error');
+                return;
             }
 
             statusEl.textContent = 'Saving...';
@@ -869,15 +847,15 @@ function mount(PT) {
 
             save.disabled = true;
             PT.postJson(PT.urls.settings_save,
-                'auto_update_interval=' + (cronChecked ? intervalVal : '0')
-                + '&auto_update_start=' + encodeURIComponent(cronChecked ? startInput : '')
+                'auto_update_interval=' + schedule.interval
+                + '&auto_update_start=' + encodeURIComponent(schedule.start)
                 + '&auto_update_on_restart=' + (restartChecked ? '1' : '0')
                 + '&log_display_count=' + (document.getElementById('ps-log-display-count') || {}).value,
                 function(resp, error) {
                     save.disabled = false;
                     if (!error && resp.success === true) {
-                                statusEl.textContent = 'Saved';
-                                statusEl.style.color = PT.color('success');
+                        statusEl.textContent = 'Saved';
+                        statusEl.style.color = PT.color('success');
                     } else requestError(statusEl, error);
                     loadAutoStatus();
                 });
@@ -1316,7 +1294,8 @@ function mount(PT) {
             var role = eventRole(e);
             var num = '<span class="ps-log-num">' + (i + 1) + '.</span>';
             var modeClass = e.kind === 'extended' && e.state === 'pending' || role === 'warning' || role === 'error' ? 'ps-log-ts' : e.mode === 'auto' ? 'ps-log-mode-auto' : 'ps-log-mode-manual';
-            html += '<div class="ps-log-event">';
+            var failed = role === 'error' || Number(e.failed) > 0;
+            html += '<div class="ps-log-event' + (failed ? ' ps-log-failed' : '') + '">';
             html += '<div class="ps-log-summary">' + num + ' ' +
                 '<span class="ps-log-ts">' + PT.escapeHtml(e.ts) + '</span> ' +
                 '<span class="' + modeClass + '">' + PT.escapeHtml(e.mode) + '</span> ' +
@@ -1347,8 +1326,20 @@ function mount(PT) {
         if (!logLoaded) document.getElementById('ps-log-wrap').textContent = 'Update log unavailable. Use Refresh Sections to retry.';
     }
 
+    function renderRecent() {
+        if (!logLoaded) return;
+        var count = parseInt(logCount.value, 10) || 10;
+        renderEvents(document.getElementById('ps-log-wrap'), allLogEvents, count);
+        fullLogBtn.style.display = allLogEvents.length > count ? '' : 'none';
+    }
+
+    logCount.addEventListener('change', function() {
+        countEdited = true;
+        renderRecent();
+    });
+
     function loadUpdateLog() {
-        var wrap = document.getElementById('ps-log-wrap'), generation = ++logGeneration;
+        var generation = ++logGeneration;
         PT.getJson(PT.urls.read_log, function(resp, status, reason) {
             if (generation !== logGeneration) return;
             if (!objectRecord(resp) || resp.error !== undefined || resp.success !== undefined && resp.success !== true || resp.unknown === true ||
@@ -1362,10 +1353,7 @@ function mount(PT) {
             ['ps-log-error', 'ps-full-log-error'].forEach(function(id) {
                 var el = document.getElementById(id); el.textContent = ''; el.style.display = 'none';
             });
-            var logSel = document.getElementById('ps-log-display-count');
-            var count = logSel ? parseInt(logSel.value, 10) || 10 : 10;
-            renderEvents(wrap, allLogEvents, count);
-            fullLogBtn.style.display = allLogEvents.length > count ? '' : 'none';
+            renderRecent();
             if (fullLogModal.style.display === 'flex') renderEvents(fullLogBody, allLogEvents, allLogEvents.length);
         });
     }
@@ -1374,7 +1362,7 @@ function mount(PT) {
     var logSettingsStatus = document.getElementById('ps-log-settings-status');
     logSettingsSave.addEventListener('click', function() {
         if (logSettingsSave.disabled) return;
-        var count = parseInt(document.getElementById('ps-log-display-count').value) || 10;
+        var count = parseInt(logCount.value, 10) || 10;
         logSettingsStatus.textContent = 'Saving...';
         logSettingsStatus.style.color = PT.color('info');
         logSettingsSave.disabled = true;

@@ -23,10 +23,10 @@ function markup(info, html) {
     <div class="ps-split-layout ps-split-5050" style="margin-top:12px;">
         <div class="ps-split-left">
             <div class="cbi-section">
-                <div style="padding:12px 16px;">
+                <div class="ps-checks">
 
-                    <div style="margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-                        <button class="btn cbi-button" id="ps-run-all" style="font-size:14px;padding:8px 24px;">Run All Diagnostics</button>
+                    <div class="ps-config-header">
+                        <button class="btn cbi-button cbi-button-apply" id="ps-run-all" style="padding-inline:24px;">Run All Diagnostics</button>
                         <a class="btn cbi-button" id="ps-podkop-diagnostics" href="${html(L.url('admin/services/podkop'))}" target="_blank" rel="noopener">Podkop Diagnostics</a>
                     </div>
 
@@ -103,10 +103,10 @@ function markup(info, html) {
                         <summary>How to read results</summary>
                         <div class="ps-dns-observation-guide">
                             <p><strong>When to run:</strong> There is no required order and this is not a prerequisite for other tests. For troubleshooting, start with Podkop Diagnostics, then use Observe Browser DNS to inspect the resolvers observed from this browser.</p>
-                            <p>The router creates a test ID, this browser attempts six unique HTTPS probes, and bash.ws reports the recursive resolvers seen by its DNS observer. Browser DoH and Podkop split-routing/FakeIP affect the measured path; other applications and LAN devices can use different paths.</p>
+                            <p>The router requests a test ID from bash.ws. This browser tries six unique HTTPS probes, and bash.ws reports the recursive resolvers it sees. Browser DoH, split routing and FakeIP can affect the results. Other apps and devices may use different paths.</p>
                             <dl>
                                 <dt>Observed Resolver IP / ASN</dt>
-                                <dd>Source IP addresses of recursive DNS resolvers observed externally. These are not the resolved addresses of the test websites. A resolver's outgoing IP can differ from its configured endpoint, such as 1.1.1.1, and multiple IPs can belong to the same provider. ASN identifies the network that owns an address.</dd>
+                                <dd>These are the resolvers' outgoing IPs, not the addresses of the test websites. They can differ from the configured endpoint, such as 1.1.1.1. Multiple IPs may belong to one provider. The ASN identifies the network announcing the address.</dd>
                                 <dt>Country</dt>
                                 <dd>Optional IP geolocation supplied by the provider. A different country or ASN alone is not proof of a DNS leak.</dd>
                                 <dt>Provider Control Request IP (router)</dt>
@@ -133,7 +133,7 @@ function markup(info, html) {
                                 <dt><code>OK</code> / <code>ERROR</code></dt>
                                 <dd>For this test, OK means observations were collected; ERROR means the observation could not be completed. Neither status is an automatic verdict about DNS leaks.</dd>
                             </dl>
-                            <p><strong>Keeping the report:</strong> Each new test or Run All Diagnostics clears the previous Run Log. Use Download Log (JSON) before starting another run if you want to keep these observations. A page refresh keeps the current log.</p>
+                            <p><strong>Keeping the report:</strong> Use Download Log (JSON) before starting another run or closing this tab.</p>
                         </div>
                     </details>
                     <div id="ps-leak-loading" style="display:none;color:var(--ps-text-dim);">Observing DNS from this browser...</div>
@@ -153,17 +153,14 @@ function markup(info, html) {
                         <button class="btn cbi-button" id="ps-probe-run">Run Series</button>
                         <button class="btn cbi-button" id="ps-probe-stop" style="display:none;">Stop</button>
                     </div>
-                    <p class="ps-dns-observation-note">Repeated A lookups of one target over the DNS paths below, alternating the path order between rounds. Answers may come from cache. The paths share the upstream chain &mdash; this compares resolution layers, not independent providers. A lost HTTP round is recorded as unknown and is never retried automatically.</p>
+                    <p class="ps-dns-observation-note">Repeat A lookups via the configured Podkop DNS and, if different, local dnsmasq. With two paths, the order alternates each round. They may share upstreams or return cached answers. Lost responses are logged as transport errors without retrying the round.</p>
                     <div id="ps-probe-error" style="display:none;color:var(--ps-error);font-size:13px;margin-bottom:10px;"></div>
                     <div id="ps-probe-form" style="display:none;margin-bottom:12px;">
-                        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:13px;">
-                            <label for="ps-probe-target">Target:</label>
-                            <select id="ps-probe-target"></select>
+                        <div class="ps-probe-fields">
+                            <label for="ps-probe-target">Target: <select id="ps-probe-target"></select></label>
                             <input type="text" id="ps-probe-manual" placeholder="manual domain" style="display:none;width:200px;padding:4px 8px;font-size:13px;">
-                            <label for="ps-probe-rounds">Rounds:</label>
-                            <select id="ps-probe-rounds"></select>
-                            <label for="ps-probe-interval">Interval:</label>
-                            <select id="ps-probe-interval"></select>
+                            <label for="ps-probe-rounds">Rounds: <select id="ps-probe-rounds"></select></label>
+                            <label for="ps-probe-interval">Interval: <select id="ps-probe-interval"></select></label>
                         </div>
                     </div>
                     <div id="ps-probe-loading" style="display:none;color:var(--ps-text-dim);"></div>
@@ -192,11 +189,11 @@ function markup(info, html) {
                     <div class="ps-sysinfo-header">
                         <h3>Run Log</h3>
                         <div class="ps-header-btns">
-                            <button class="btn cbi-button cbi-button-apply" id="ps-diaglog-download" disabled>&#11015; Download Log (JSON)</button>
+                            <button class="btn cbi-button" id="ps-diaglog-download" disabled>&#11015; Download Log (JSON)</button>
                         </div>
                     </div>
                     <div class="ps-log-settings-note">
-                        <strong>&#9888; Note:</strong> The log is cleared before each run (single test or Run All) and shows only that run. It survives a page refresh until the next run starts.
+                        <strong>Note:</strong> Each new run replaces this log. If browser session storage is available, the log survives a refresh in this tab. Download it to keep a copy.
                     </div>
                     <div class="ps-log-viewer-wrap" id="ps-diaglog-wrap">
                         <div style="padding:10px;font-size:13px;color:var(--ps-text-dim)">No tests run yet.</div>
@@ -215,12 +212,9 @@ function markup(info, html) {
 .ps-diag-table td:last-child{border-right:none}
 .ps-diag-table tr:last-child td{border-bottom:none}
 .ps-diag-table td:first-child{font-weight:600;text-align:left}
-.ps-diag-table td:not(:first-child){text-align:center;font-family:'Consolas','Monaco',monospace;font-size:12px}
+.ps-diag-table td:not(:first-child){text-align:center}
 .ps-chain-line{display:block}
-.ps-chain-ok{color:var(--ps-success);font-weight:600}
-.ps-chain-fail{color:var(--ps-error);font-weight:600}
 .ps-sysinfo-table td{white-space:normal;word-break:break-word}
-#ps-diaglog-wrap .ps-log-summary,#ps-diaglog-wrap .ps-log-detail-line{white-space:normal;overflow-wrap:anywhere}
 /* In two columns the tests determine the available height. Only excess log
    content scrolls. In a single column the log stays in the normal page flow. */
 @media(min-width:769px){
@@ -350,7 +344,7 @@ function mount(PT) {
         var html = '';
         for (var i = 0; i < runLog.length; i++) {
             var e = runLog[i];
-            html += '<div class="ps-log-event"><div class="ps-log-summary">'
+            html += '<div class="ps-log-event' + (e.status === 'OK' ? '' : ' ps-log-failed') + '"><div class="ps-log-summary">'
                 + '<span class="ps-log-num">' + (i + 1) + '.</span> '
                 + '<span class="ps-log-ts">' + PT.escapeHtml(e.ts) + '</span> '
                 + '<strong>' + PT.escapeHtml(e.test) + '</strong> '
@@ -412,9 +406,7 @@ function mount(PT) {
         return rows;
     }
 
-    // The Stubby branch is drawn only when the configured Podkop DNS is exactly
-    // the IP of the first Stubby listener; anything else (public IP, DoH URL)
-    // does not flow through this Stubby and must not be drawn as if it did.
+    // Only draw an exact IPv4 match with the first configured Stubby listener.
     function stubbyBranchDrawn(data) {
         if (!data.podkop_dns) return false;
         if (!/^\d+\.\d+\.\d+\.\d+$/.test(data.podkop_dns)) return false;
@@ -447,7 +439,7 @@ function mount(PT) {
         html += span('chain-sep-c2', '              v');
         html += span('chain-singbox', '         sing-box (FakeIP)');
         html += span('chain-sep-s1', '              |');
-        html += span('chain-fakeip', '              +-- domain in list -> FakeIP (instant, no real DNS)');
+        html += span('chain-fakeip', '              +-- FakeIP rule -> synthetic address');
         html += span('chain-sep-s2', '              |');
         html += span('chain-direct', '              +-- direct / bootstrap -> Podkop DNS: ' + podkopDns);
         if (stubbyDrawn) {
@@ -466,9 +458,10 @@ function mount(PT) {
                 html += span('chain-upstream-' + j, prefix + n + ' (' + addrs + ')');
             }
         } else {
-            html += span('chain-nostubby', '              (Podkop DNS is not the local Stubby listener; Stubby branch not drawn)');
+            html += span('chain-nostubby', '              (No exact match with the first Stubby listener IP)');
         }
-        html += span('chain-note', '        Configured chain - not live traffic proof');
+        html += span('chain-note', '        DNS setup, not a live traffic trace.');
+        html += span('chain-probe-note', '        Direct upstream tests use DNS on port 53, not DoT.');
 
         return html;
     }

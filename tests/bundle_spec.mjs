@@ -41,6 +41,38 @@ const bytes = new Uint8Array([0,10,128,255]);
     assert.equal(el('export-modal').style.display,'none');
 }
 
+{
+    const path = '/tmp/fixture-active.json';
+    const {el,posts} = await mount('import-export',{backups:{config_path:path}});
+    const file = el('import-file'), summary = el('import-summary');
+    function review(value) {
+        const text = JSON.stringify(value);
+        file.files = [{name:'fixture.json',size:text.length,text}];
+        file.emit('change');
+        el('import-open').click();
+    }
+    review({outbounds:[]});
+    assert(summary.textContent.includes(path));
+    const target = el('import-as-select');
+    target.value = 'stubby';
+    target.emit('change');
+    assert.match(summary.textContent,/\/etc\/config\/stubby/);
+    assert.doesNotMatch(summary.textContent,/fixture-active|sing-box/);
+    el('import-cancel').click();
+    review({format:'podkop-tweaker-bundle',version:1,items:{podkop:{},'singbox-uci':{},singbox:{}}});
+    assert(!summary.textContent.includes(path));
+    assert.match(summary.textContent,/overwrite.*immediately/);
+    assert.equal(summary.children[1].textContent.split('sing-box').length-1,1);
+    const [podkop,service] = el('import-review-list').querySelectorAll('input');
+    podkop.checked = false;
+    podkop.emit('change');
+    assert(!summary.textContent.includes(path));
+    service.checked = false;
+    service.emit('change');
+    assert(summary.textContent.includes(path));
+    assert.deepEqual(posts,[]);
+}
+
 for (const mode of ['partial','missing','closed']) {
     const {el,get,post,posts,requests,tick} = await page();
     const text = JSON.stringify({format:'podkop-tweaker-bundle',version:1,

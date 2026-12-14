@@ -66,6 +66,9 @@ function reply(http, result) {
 		if (result.filename) {
 			assert(match(result.filename, /^[a-zA-Z0-9_.-]+$/));
 			http.header('Content-Disposition', `attachment; filename="${result.filename}"`);
+		} else if (result.config_path) {
+			assert(!match(result.config_path, /[^a-zA-Z0-9._\/-]/));
+			http.header('X-PT-Config-Path', result.config_path);
 		}
 		http.prepare_content(result.filename ? 'application/octet-stream' : 'text/plain; charset=UTF-8');
 		http.header('Content-Length', '' + length(result.body));
