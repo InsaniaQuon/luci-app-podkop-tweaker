@@ -46,7 +46,7 @@ function translate(p, state, sections) {
 	const former = {};
 	for (let id in p.rules) {
 		const name = split(id, /!?:/)[0];
-		if (!exists(sections, name)) delete p.rules[id];
+		if (sections && !exists(sections, name)) delete p.rules[id];
 	}
 	for (let key, binding in state['.wrapper_aliases']) {
 		const pos = index(key, ':'), section = substr(key, 0, pos);
@@ -71,32 +71,14 @@ function matches(o, link) {
 	return host === o.server && urldecode(m[2]) === (o.type == 'vless' ? o.uuid : o.password);
 }
 
-function inventory(data, sections, p, state) {
-	assert(type(data?.outbounds) == 'array', 'Invalid generated outbounds');
-	const former = translate(p, state, sections);
-	const byTag = {}, rows = [], counts = {};
-	for (let o in data.outbounds) {
-		assert(type(o) == 'object');
-		if (type(o.tag) != 'string') continue;
-		assert(!exists(byTag, o.tag), 'Duplicate outbound tag');
-		byTag[o.tag] = o;
-	}
+// Resolve the same section/binding identities before and after generation.
+function nodes(sections, state) {
+	const rows = [];
 	function add(section, tag, link, single, binding, ambiguous) {
-		const o = byTag[tag];
-		if (!o) return;
 		const name = link ? bind.label(link) : '';
 		const named = length(name) && length(name) <= 256 && !match(name, /[[:cntrl:]]/);
 		const id = binding ? `${section}!:${binding}` : section + ':' + (named ? name : single ? '@section' : tag);
-		const tls = o.tls ?? {}, frag = tls.fragment === true || tls.record_fragment === true;
-		const r = { id, tag, name: named ? name : tag, section, mask: exists(o, 'finalmask'),
-			eligible: !!(!ambiguous && (named || single || binding) && tls.enabled === true && !o.detour &&
-				(!link || matches(o, link))),
-			fragment: frag, matches_fragment: frag && (tls.fragment === true) == p.tcp &&
-				(tls.record_fragment === true) == p.record && (!p.tcp || tls.fragment_fallback_delay === p.delay) };
-		if (r.mask) for (let k, preset in presets) if (edit.equal(o.finalmask, preset, true)) r.preset = k;
-		r.exact = !!r.preset && p.rules[id] === r.preset;
-		counts[id] = (counts[id] ?? 0) + 1;
-		push(rows, r);
+		push(rows, { id, section, tag, name:named ? name : tag, link, eligible:!!(!ambiguous && (named || single || binding)) });
 	}
 	const inventory = bind.inventory(sections, state);
 	for (let section, s in sections) {
@@ -111,6 +93,34 @@ function inventory(data, sections, p, state) {
 		}
 		if (s.proxy_config_type == 'urltest')
 			for (let i, link in bind.list(s.urltest_fallback_links)) add(section, `${section}-fallback-${i+1}-out`, link, false);
+	}
+	return rows;
+}
+
+function inventory(data, sections, p, state) {
+	assert(type(data?.outbounds) == 'array', 'Invalid generated outbounds');
+	const former = translate(p, state, sections);
+	const byTag = {}, rows = [], counts = {};
+	for (let o in data.outbounds) {
+		assert(type(o) == 'object');
+		if (type(o.tag) != 'string') continue;
+		assert(!exists(byTag, o.tag), 'Duplicate outbound tag');
+		byTag[o.tag] = o;
+	}
+	for (let r in nodes(sections,state)) {
+		const o = byTag[r.tag];
+		if (!o) continue;
+		const tls = o.tls ?? {};
+		r.eligible = r.eligible && tls.enabled === true && !o.detour && (!r.link || matches(o,r.link));
+		delete r.link;
+		r.mask = exists(o,'finalmask');
+		r.fragment = tls.fragment === true || tls.record_fragment === true;
+		r.matches_fragment = r.fragment && (tls.fragment === true) == p.tcp &&
+			(tls.record_fragment === true) == p.record && (!p.tcp || tls.fragment_fallback_delay === p.delay);
+		if (r.mask) for (let k, preset in presets) if (edit.equal(o.finalmask, preset, true)) r.preset = k;
+		r.exact = !!r.preset && p.rules[r.id] === r.preset;
+		counts[r.id] = (counts[r.id] ?? 0) + 1;
+		push(rows,r);
 	}
 	for (let id in p.rules) {
 		if (counts[id]) continue;
@@ -250,4 +260,4 @@ function generate(path) {
 	io.publish(path, data, cur.raw);
 }
 
-return { view, apply, generate, policy, inventory, summary, select, transform, presets };
+return { view, apply, generate, policy, nodes, translate, inventory, summary, select, transform, presets };

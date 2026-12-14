@@ -5,7 +5,7 @@ const config = require('pt.config'), io = require('pt.io');
 // Native libuci, not this span scanner, decides the meaning of the candidate.
 function scan(raw, visit) {
 	const lines = [];
-	let words = [], word = '', start = -1, quote, comment = false;
+	let words = [], word = '', start = -1, lineStart = 0, quote, comment = false;
 	for (let i = 0; i <= length(raw); i++) {
 		const ch = i == length(raw) ? '\n' : substr(raw, i, 1);
 		if (comment && ch != '\n') continue;
@@ -18,11 +18,12 @@ function scan(raw, visit) {
 			if (ch == '#') comment = true;
 			if (ch == '\n') {
 				if (length(words)) {
-					if (visit) visit(words);
+					if (visit) visit(words, lineStart, min(i + 1, length(raw)), comment);
 					else push(lines, words);
 				}
 				words = [];
 				comment = false;
+				lineStart = i + 1;
 			}
 			continue;
 		}
@@ -110,10 +111,10 @@ function options(raw, section, kind, changes) {
 			push(chunks, `\toption ${name} ${io.quote(value)}\n`);
 		}
 	}
-	scan(raw, words => {
+	scan(raw, (words, lineStart, lineEnd, comment) => {
 		const verb = words[0].value, key = words[1]?.value, token = words[2];
 		if (verb == 'config') {
-			if (inside) append(words[0].start);
+			if (inside) append(lineStart);
 			inside = token?.value === section;
 			if (inside) {
 				assert(!seen && key === kind && found?.['.type'] === kind, 'Unexpected UCI section');
@@ -122,10 +123,13 @@ function options(raw, section, kind, changes) {
 		} else if (inside && exists(changes, key)) {
 			assert(verb == 'option' && length(words) == 3 && exists(missing, key), 'Ambiguous UCI option');
 			const value = changes[key];
-			const start = value == null ? words[0].start : token.start;
+			// Remove the indentation and terminator with the option, but
+			// leave an inline comment on its own line.
+			const whole = value == null && !comment;
+			const start = whole ? lineStart : value == null ? words[0].start : token.start;
 			push(chunks, substr(raw, from, start - from));
 			if (value != null) push(chunks, io.quote(value));
-			from = token.end;
+			from = whole ? lineEnd : token.end;
 			delete missing[key];
 		}
 	});

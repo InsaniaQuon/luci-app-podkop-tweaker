@@ -43,7 +43,11 @@ io.exclusive(sing,svc);
 io.exclusive(live,json1);
 io.exclusive(live+'.auto-backup','preserve');
 io.exclusive('/etc/config/podkop-tweaker',"config settings 'settings'\n option show_argon_tab '0'\n");
-const apply = (items) => api.import_bundle.run({ content:io.stringify({format:'podkop-tweaker-bundle',version:1,items}) });
+function review(items) {
+	const content = io.stringify({format:'podkop-tweaker-bundle',version:1,items});
+	const checked = api.preflight_bundle.run({content});
+	return { content, checked, revision:checked.revision };
+}
 const incoming = { 'singbox-uci':{content:svc+'# new\n'}, singbox:{content:json2} };
 let validations = 0;
 io.exec = args => {
@@ -52,8 +56,10 @@ io.exec = args => {
 	validations++;
 	return mode === 'unknown' ? {unknown:true} : {success:true};
 };
-const failed = apply({...incoming,podkop:{content:'not UCI'}});
-assert(!failed.applied && !failed.results.podkop.ok && !failed.results['singbox-uci'].ok && !failed.results.singbox.ok);
+const failed = review({...incoming,podkop:{content:'not UCI'}});
+assert(!failed.checked.ready && !failed.checked.checks.podkop.ok &&
+	!failed.checked.checks['singbox-uci'].ok && !failed.checked.checks.singbox.ok);
+assert(!api.import_bundle.run(failed).applied);
 assert(!validations && io.read(sing,1024) === svc && io.read(live,1024) === json1);
 io.directory('/tmp/.uci');
 io.exclusive('/tmp/.uci/sing-box','pending');
@@ -68,7 +74,8 @@ service.restart = key => {
 	restarts++;
 	return {error:'synthetic restart failure',command_exit_code:1,details:'fixture diagnostics'};
 };
-const result = apply({...incoming,argon:{settings:{}},fragment:{},tweaker:{content:"config settings 'settings'\n option show_argon_tab '1'\n"}});
+const result = api.import_bundle.run(review({...incoming,argon:{settings:{}},fragment:{},
+	tweaker:{content:"config settings 'settings'\n option show_argon_tab '1'\n"}}));
 assert(result.partial && !result.complete && result.results.tweaker.ok && restarts === 2);
 assert('argon' in result.skipped && 'fragment' in result.skipped && !io.stat('/etc/config/argon'));
 for (let key in ['singbox','singbox-uci']) {

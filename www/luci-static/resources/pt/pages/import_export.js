@@ -7,6 +7,7 @@ const actions = {
     "importStubby": "import_stubby_config",
     "importSingbox": "import_singbox_config",
     "exportBundle": "export_bundle",
+    "preflightBundle": "preflight_bundle",
     "importBundle": "import_bundle",
     "backup": "download_backup",
     "backupSub": "download_sub_backup",
@@ -40,6 +41,7 @@ function markup(info, html) {
                             &#11015; Export Bundle...
                         </button>
                     </div>
+                    <div class="ps-bundle-report" id="ps-export-report" role="status"></div>
                 </div>
             </div>
 
@@ -47,7 +49,7 @@ function markup(info, html) {
                 <h4>Import</h4>
                 <div class="ps-ie-block">
                     <div class="ps-ie-desc">
-                        <p>Choose a JSON bundle or a single config file. Review the selected items and service restarts before importing.</p>
+                        <p>Choose a JSON bundle or a single config file. Review selected items, bundle checks and service restarts before importing.</p>
                     </div>
                     <div class="ps-ie-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <input type="file" id="ps-import-file" accept=".json,.conf,.config,.txt,.bak" hidden />
@@ -182,16 +184,18 @@ function markup(info, html) {
     <div class="ps-modal-content">
         <h3>Export Bundle</h3>
         <div class="ps-check-list" id="ps-export-list">
-            <label class="ps-check-item"><input type="checkbox" value="podkop" checked /><span>Podkop config</span><span class="ps-check-note">may contain credentials</span></label>
-            <label class="ps-check-item"><input type="checkbox" value="stubby" checked /><span>Stubby config</span></label>
-            <label class="ps-check-item"><input type="checkbox" value="singbox" /><span>Sing-box config</span></label>
-            <label class="ps-check-item"><input type="checkbox" value="singbox-uci" /><span>Sing-box service settings</span></label>
-
+            <label class="ps-check-item"><input type="checkbox" value="tweaker" checked /><span>Tweaker settings</span><span class="ps-check-note is-neutral">Appearance and tab visibility</span></label>
 ${info.showArgon ? `
             <label class="ps-check-item"><input type="checkbox" value="argon" checked /><span>Argon typography</span></label>
 ` : ``}
-            <label class="ps-check-item"><input type="checkbox" value="tweaker" checked /><span>Tweaker settings</span><span class="ps-check-note is-neutral">Appearance, tab visibility and wrapper rules</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="stubby" checked /><span>Stubby config</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="podkop" checked /><span>Podkop config</span><span class="ps-check-note">may contain credentials</span></label>
             <label class="ps-check-item"><input type="checkbox" value="subs" checked /><span>Subscriptions &amp; auto-update schedule</span></label>
+            <label class="ps-check-item"><input type="checkbox" id="ps-export-wrapper" checked /><span>Outbound Wrapper</span><span class="ps-check-note is-neutral">Saved policies only</span></label>
+            <label class="ps-check-item ps-wrapper-child"><input type="checkbox" value="wrapper-fragment" checked /><span>Fragment</span></label>
+            <label class="ps-check-item ps-wrapper-child"><input type="checkbox" value="wrapper-finalmask" checked /><span>FinalMask</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="singbox-uci" /><span>Sing-box service settings</span></label>
+            <label class="ps-check-item"><input type="checkbox" value="singbox" /><span>Sing-box config (JSON)</span></label>
         </div>
         <div class="ps-warning-box">
             <strong>&#9888; Warning:</strong> Bundles may contain full subscription URLs and proxy credentials. Keep them private.
@@ -220,6 +224,10 @@ ${info.showArgon ? `
             </select>
         </div>
         <div class="ps-summary-box" id="ps-import-summary"></div>
+        <div class="ps-bundle-report" id="ps-preflight" role="status"></div>
+        <label class="ps-check-item" id="ps-replace-row" style="display:none;">
+            <input type="checkbox" id="ps-replace-mode" /><span id="ps-replace-label"></span>
+        </label>
         <div class="ps-danger-box">
             <strong>Note:</strong> Tweaker backs up existing service configs that pass validation. Bundle items are applied separately. If one fails, earlier changes remain in place.
         </div>
@@ -260,6 +268,8 @@ function mount(PT) {
         'singbox-uci': 'Sing-box service settings',
         argon: 'Argon typography',
         tweaker: 'Tweaker settings',
+        'wrapper-fragment': 'Fragment',
+        'wrapper-finalmask': 'FinalMask',
         subs: 'Subscriptions & schedule'
     };
     var ITEM_CONSEQ = {
@@ -268,12 +278,26 @@ function mount(PT) {
         singbox: { replaces: PT.configPath || 'Active sing-box JSON', restarts: 'sing-box' },
         'singbox-uci': { replaces: '/etc/config/sing-box', restarts: 'sing-box' },
         argon: { replaces: 'Argon typography (UCI + CSS)' },
-        tweaker: { replaces: '/etc/config/podkop-tweaker' },
+        tweaker: { replaces: 'Tweaker settings' },
+        'wrapper-fragment': { replaces: 'Fragment profile and assignments' },
+        'wrapper-finalmask': { replaces: 'FinalMask assignments' },
         subs: { replaces: 'subscriptions file, auto-update schedule' }
     };
     // Items whose restart verification shares one service watcher poll.
-    var ITEM_SERVICE = { 'singbox-uci': 'singbox' };
-    function serviceOf(name) { return ITEM_SERVICE[name] || name; }
+    var modes = ['wrapper-fragment','wrapper-finalmask'];
+    function serviceOf(name, item) {
+        if (item && Object.hasOwn(item,'service')) return item.service;
+        return name === 'singbox-uci' ? 'singbox' : name;
+    }
+
+    function wrapperGroup(list, parent, target) {
+        if (!parent) return;
+        var children = Array.from(list.querySelectorAll('input')).filter(function(box) { return modes.includes(box.value); });
+        if (target === parent) children.forEach(function(box) { box.checked = parent.checked; });
+        var count = children.filter(function(box) { return box.checked; }).length;
+        parent.checked = count === children.length;
+        parent.indeterminate = count > 0 && !parent.checked;
+    }
 
     var errorBtn = document.getElementById('ps-error-btn');
     var errorModal = document.getElementById('ps-error-modal');
@@ -305,7 +329,7 @@ function mount(PT) {
 
     // Each group owns one read. Closing the picker or leaving the page also
     // revokes that request's right to save a file or change the current UI.
-    function downloadAction(status, setBusy, limit, onSaved) {
+    function downloadAction(status, setBusy, limit, onSaved, inspect) {
         var active = null;
         function cancel() {
             var xhr = active;
@@ -346,20 +370,26 @@ function mount(PT) {
                             try {
                                 var data = JSON.parse(text);
                                 if (data && typeof data.error === 'string') message = data.error;
+                                if (inspect && record(data?.omitted)) {
+                                    var absent = Object.keys(data.omitted).filter(function(n) { return requested.includes(n); });
+                                    if (absent.length) message += '. Not found: ' + absent.map(function(n) { return ITEM_LABELS[n]; }).join(', ');
+                                }
                             } catch (ignore) { /* Keep the original error body. */ }
                         }
                     }
                     return fail('Download failed: ' + message, details);
                 }
+                var report;
                 try {
+                    if (inspect) report = inspect(xhr.response);
                     PT.downloadBlob(filename[1], new Blob([xhr.response], { type: type }));
                 } catch (err) {
-                    return fail('Cannot start the browser download.', err.message);
+                    return fail('Cannot verify or download the file.', err.message);
                 }
                 active = null;
                 setBusy(false);
                 status.textContent = 'Download started: ' + filename[1];
-                if (onSaved) onSaved();
+                if (onSaved) onSaved(report);
             };
             xhr.onerror = function() { fail('Download failed: network error.'); };
             xhr.ontimeout = function() { fail('Download timed out.'); };
@@ -403,28 +433,58 @@ function mount(PT) {
     var exportAllBtn = document.getElementById('ps-export-all');
     var exportCancelBtn = document.getElementById('ps-export-cancel');
     var exportConfirmBtn = document.getElementById('ps-export-confirm');
+    var exportWrapper = document.getElementById('ps-export-wrapper');
+    var exportReport = document.getElementById('ps-export-report');
+    var requested = [];
+    function exportSelection() {
+        return Array.from(exportList.querySelectorAll('input:checked')).filter(function(box) {
+            return box !== exportWrapper;
+        }).map(function(box) { return box.value; });
+    }
+    function inspectExport(bytes) {
+        var data = JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(bytes));
+        if (!record(data) || data.format !== 'podkop-tweaker-bundle' || data.version !== 2 ||
+            !record(data.items) || !Object.keys(data.items).length ||
+            Object.keys(data.items).some(function(k) { return !requested.includes(k) || !record(data.items[k]); }))
+            throw new Error('Unexpected bundle contents.');
+        var included = [], missing = [];
+        requested.forEach(function(k) {
+            if (Object.hasOwn(data.items,k)) included.push(ITEM_LABELS[k]);
+            else missing.push(ITEM_LABELS[k] + (data.omitted?.[k]?.reason === 'not_found' ? ' (not found)' : ' (unavailable)'));
+        });
+        return { included:included, missing:missing, size:bytes.byteLength };
+    }
     var exportDownload = downloadAction(document.getElementById('ps-export-download-status'), function(busy) {
         exportConfirmBtn.disabled = exportAllBtn.disabled = busy;
         exportList.querySelectorAll('input[type="checkbox"]').forEach(function(box) { box.disabled = busy; });
-    }, 4194304, function() { hideExport(); });
+    }, 4194304, function(report) {
+        hideExport();
+        exportReport.style.color = PT.color(report.missing.length ? 'warning' : 'success');
+        exportReport.textContent = 'Download started. Included ' + report.included.length + ' of ' + requested.length +
+            ' (' + report.size.toLocaleString() + ' bytes): ' + report.included.join(', ') + '.' +
+            (report.missing.length ? '\nOmitted: ' + report.missing.join(', ') + '.' : '');
+    }, inspectExport);
     var hideExport = PT.bindModal(exportModal, exportCancelBtn, exportDownload.cancel);
 
     exportOpenBtn.addEventListener('click', function() {
+        exportReport.textContent = '';
         exportModal.style.display = 'flex';
+    });
+    exportList.addEventListener('change', function(e) {
+        wrapperGroup(exportList,exportWrapper,e.target);
+        exportConfirmBtn.disabled = !exportSelection().length;
     });
     exportAllBtn.addEventListener('click', function() {
         var boxes = exportList.querySelectorAll('input[type="checkbox"]');
         var allChecked = true;
         boxes.forEach(function(b) { if (!b.checked) allChecked = false; });
         boxes.forEach(function(b) { b.checked = !allChecked; });
+        wrapperGroup(exportList,exportWrapper);
+        exportConfirmBtn.disabled = allChecked;
     });
     exportConfirmBtn.addEventListener('click', function() {
-        var selected = [];
-        exportList.querySelectorAll('input[type="checkbox"]').forEach(function(b) {
-            if (b.checked) selected.push(b.value);
-        });
-        if (selected.length === 0) return;
-        exportDownload.start(PT.urls.exportBundle + '?items=' + encodeURIComponent(selected.join(',')));
+        requested = exportSelection();
+        if (requested.length) exportDownload.start(PT.urls.exportBundle + '?items=' + encodeURIComponent(requested.join(',')));
     });
 
     /* === Import: file pick + format detection === */
@@ -446,12 +506,17 @@ function mount(PT) {
     var reviewCancelBtn = document.getElementById('ps-import-cancel');
     var reviewCloseBtn = document.getElementById('ps-import-close');
     var reviewRollbackBtn = document.getElementById('ps-import-rollback');
+    var preflight = document.getElementById('ps-preflight');
+    var replaceRow = document.getElementById('ps-replace-row');
+    var replaceMode = document.getElementById('ps-replace-mode');
+    var replaceLabel = document.getElementById('ps-replace-label');
     var asRow = document.getElementById('ps-import-as-row');
     var asSelect = document.getElementById('ps-import-as-select');
 
     var _pendingBundle = null;
     var _pendingRaw = null;
     var importPending = false, importUncertain = false, reviewSequence = 0;
+    var reading = 0, checking = 0, checkTimer, reviewed, importWrapper;
 
     function record(value) { return value && typeof value === 'object' && !Array.isArray(value); }
 
@@ -487,6 +552,7 @@ function mount(PT) {
         importPickBtn.disabled = importFile.disabled = asSelect.disabled = busy;
         importOpenBtn.disabled = busy || !(importFile.files && importFile.files[0]);
         reviewConfirmBtn.disabled = reviewRollbackBtn.disabled = busy;
+        replaceMode.disabled = busy;
         reviewList.querySelectorAll('input[type="checkbox"]').forEach(function(box) {
             if (busy) {
                 if (box.__ptImportDisabled === undefined) box.__ptImportDisabled = box.disabled;
@@ -526,6 +592,7 @@ function mount(PT) {
 
     importFile.addEventListener('change', function() {
         if (importPending || importUncertain) return;
+        ++reading;
         var has = this.files && this.files[0];
         importOpenBtn.disabled = !has;
         importFname.textContent = has ? this.files[0].name : 'No file selected';
@@ -543,14 +610,14 @@ function mount(PT) {
         }
         importStatus.textContent = 'Reading file...';
         importStatus.style.color = PT.color('info');
-        var reader = new FileReader();
+        var reader = new FileReader(), request = ++reading;
         reader.onerror = function() {
-            if (importPending || importUncertain) return;
+            if (request !== reading || importPending || importUncertain) return;
             importStatus.textContent = 'File read failed';
             importStatus.style.color = PT.color('error');
         };
         reader.onload = function() {
-            if (importPending || importUncertain) return;
+            if (request !== reading || file !== importFile.files[0] || importPending || importUncertain) return;
             importStatus.textContent = '';
             detectAndOpen(reader.result);
         };
@@ -562,8 +629,16 @@ function mount(PT) {
         if (t.charAt(0) === '{') {
             var j = null;
             try { j = JSON.parse(t); } catch (e) { j = null; }
-            if (j && j.format === 'podkop-tweaker-bundle' && j.items && typeof j.items === 'object') {
+            if (j && j.format === 'podkop-tweaker-bundle') {
+                if (![1,2].includes(j.version) || !record(j.items) || !Object.keys(j.items).length || Object.keys(j.items).length > 128) {
+                    showNotice(importStatus,'Invalid or unsupported bundle.','error');
+                    return;
+                }
                 openBundleReview(j, text);
+                return;
+            }
+            if (j && (Object.hasOwn(j,'items') || Object.hasOwn(j,'format'))) {
+                showNotice(importStatus,'Invalid or unsupported bundle.','error');
                 return;
             }
             if (j) {
@@ -583,6 +658,8 @@ function mount(PT) {
 
     function resetReviewModal() {
         ++reviewSequence;
+        invalidateCheck();
+        importWrapper = null;
         reviewList.innerHTML = '';
         reviewResults.innerHTML = '';
         reviewSummary.textContent = '';
@@ -608,18 +685,18 @@ function mount(PT) {
         reviewTitle.textContent = 'Import Bundle';
         reviewMeta.style.display = 'block';
         var metaBits = [];
-        if (bundle.created) metaBits.push('created: ' + bundle.created);
-        if (bundle.tweaker_version) metaBits.push('tweaker: v' + bundle.tweaker_version);
+        if (typeof bundle.created === 'string') metaBits.push('created: ' + bundle.created.slice(0,64));
+        if (typeof bundle.tweaker_version === 'string') metaBits.push('tweaker: v' + bundle.tweaker_version.slice(0,32));
         if (bundle.version) metaBits.push('format v' + bundle.version);
         reviewMeta.textContent = metaBits.join('  |  ');
+        reviewModal.style.display = 'flex';
+        checkBundle(null);
+    }
 
-        var names = Object.keys(bundle.items);
-        for (var i = 0; i < names.length; i++) {
-            var name = names[i];
-            if (isHiddenItem(name)) continue;
-            var known = ITEM_LABELS.hasOwnProperty(name);
+    function renderChoices(names) {
+        function row(name, title, known) {
             var label = document.createElement('label');
-            label.className = 'ps-check-item' + (known ? '' : ' is-disabled');
+            label.className = 'ps-check-item' + (known ? '' : ' is-disabled') + (modes.includes(name) ? ' ps-wrapper-child' : '');
             var cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.value = name;
@@ -627,7 +704,7 @@ function mount(PT) {
             if (!known) cb.disabled = true;
             label.appendChild(cb);
             var span = document.createElement('span');
-            span.textContent = ITEM_LABELS[name] || name;
+            span.textContent = title;
             label.appendChild(span);
             if (!known) {
                 var note = document.createElement('span');
@@ -642,31 +719,93 @@ function mount(PT) {
             } else if (name === 'tweaker') {
                 var argonNote = document.createElement('span');
                 argonNote.className = 'ps-check-note is-neutral';
-                argonNote.textContent = 'Appearance, tab visibility and wrapper rules';
+                argonNote.textContent = 'Appearance and tab visibility';
                 label.appendChild(argonNote);
             }
             reviewList.appendChild(label);
+            return cb;
         }
+        names.forEach(function(name) {
+            if (modes.includes(name) && !importWrapper) importWrapper = row('','Outbound Wrapper',true);
+            row(name,ITEM_LABELS[name],true);
+        });
+        Object.keys(_pendingBundle.json.items).forEach(function(name) {
+            if (!isHiddenItem(name) && !Object.hasOwn(ITEM_LABELS,name)) row(name,name.slice(0,80),false);
+        });
         reviewList.style.display = 'flex';
-
-        reviewList.addEventListener('change', updateBundleSummary);
-        updateBundleSummary();
-        reviewModal.style.display = 'flex';
     }
 
     function selectedBundleItems() {
         var selected = [];
         reviewList.querySelectorAll('input[type="checkbox"]').forEach(function(b) {
-            if (b.checked && !b.disabled) selected.push(b.value);
+            if (b !== importWrapper && b.checked && !b.disabled) selected.push(b.value);
         });
         return selected;
     }
 
-    function updateBundleSummary() {
-        showTargets(selectedBundleItems());
+    function invalidateCheck() {
+        ++checking;
+        clearTimeout(checkTimer);
+        reviewed = null;
+        replaceMode.checked = false;
+        replaceRow.style.display = 'none';
+        preflight.textContent = '';
     }
 
-    function showTargets(selected) {
+    function checkBundle(selection) {
+        var ticket = ++checking, fields = selection ? { items:selection.join(',') } : {};
+        reviewConfirmBtn.disabled = true;
+        showNotice(preflight,'Checking selected configurations…','info');
+        PT.postJson(PT.urls.preflightBundle,PT.contentForm(_pendingBundle.raw,fields,'bundle.json'),function(data,error) {
+            if (ticket !== checking || !_pendingBundle || importPending) return;
+            var valid = data && Array.isArray(data.available) && Array.isArray(data.chosen) &&
+                new Set(data.available).size === data.available.length && record(data.checks) &&
+                data.available.every(function(n) { return typeof n === 'string' && Object.hasOwn(ITEM_LABELS,n) && !isHiddenItem(n); }) &&
+                data.chosen.every(function(n) { return data.available.includes(n) && typeof data.checks?.[n]?.ok === 'boolean'; }) &&
+                JSON.stringify(data.chosen) === JSON.stringify(selection || data.available) &&
+                record(data.services) && Object.keys(data.services).every(function(n) {
+                    return data.chosen.includes(n) && ['stubby','singbox','podkop'].includes(data.services[n]);
+                }) && Number.isInteger(data.conflicts) && data.conflicts >= 0 && /^[a-f0-9]{64}$/.test(data.revision);
+            if (!valid) {
+                showNotice(preflight,error?.message || 'Inconsistent preflight. Reopen the bundle.','error',error?.details);
+                return;
+            }
+            if (!selection) renderChoices(data.available);
+            showTargets(data.chosen,data.services);
+            var notes = [], ready = data.ready === true && data.chosen.length > 0;
+            data.chosen.forEach(function(n) {
+                var check = data.checks[n];
+                if (!check.ok) ready = false;
+                if (check.warning || !check.ok) notes.push(ITEM_LABELS[n] + ': ' + (check.error || check.warning || 'Invalid configuration'));
+            });
+            if (!ready) {
+                showNotice(preflight,notes.join('\n') || 'No available items selected.','error');
+                return;
+            }
+            showNotice(preflight,notes.length ? notes.join('\n') : 'Preflight passed.',notes.length ? 'warning' : 'success');
+            reviewed = data;
+            if (data.conflicts) {
+                replaceLabel.textContent = 'Replace the other Wrapper mode on ' + data.conflicts + ' conflicting node(s)';
+                replaceRow.style.display = 'grid';
+            }
+            reviewConfirmBtn.disabled = data.conflicts > 0;
+        });
+    }
+
+    replaceMode.addEventListener('change',function() {
+        reviewConfirmBtn.disabled = !reviewed || importPending || importUncertain || (!!reviewed.conflicts && !replaceMode.checked);
+    });
+    reviewList.addEventListener('change',function(e) {
+        if (!_pendingBundle || importPending || importUncertain || reviewCloseBtn.style.display !== 'none') return;
+        wrapperGroup(reviewList,importWrapper,e.target);
+        invalidateCheck();
+        reviewConfirmBtn.disabled = true;
+        var selected = selectedBundleItems();
+        showTargets(selected);
+        if (selected.length) checkTimer = setTimeout(function() { checkBundle(selected); },200);
+    });
+
+    function showTargets(selected, services) {
         var replaces = [], restarts = [];
         var podkopChecked = selected.includes('podkop');
         selected.forEach(function(name) {
@@ -674,7 +813,8 @@ function mount(PT) {
             // A bundled config can change the destination before the JSON is applied.
             replaces.push(name === 'singbox' && (podkopChecked || selected.includes('singbox-uci'))
                 ? 'sing-box JSON (Podkop and sing-box paths must match)' : item.replaces);
-            if (item.restarts && !restarts.includes(item.restarts)) restarts.push(item.restarts);
+            var service = services ? ({podkop:'Podkop',stubby:'Stubby',singbox:'sing-box'})[services[name]] : item.restarts;
+            if (service && !restarts.includes(service)) restarts.push(service);
         });
         reviewSummary.textContent = '';
         if (replaces.length === 0) {
@@ -692,10 +832,15 @@ function mount(PT) {
         if (selected.includes('singbox')) {
             var note = document.createElement('div');
             note.style.color = PT.color('warning');
-            note.textContent = podkopChecked
+            note.textContent = restarts.includes('Podkop')
                 ? 'Restarting Podkop regenerates the sing-box config and can overwrite the imported JSON immediately.'
                 : 'Podkop will replace the imported JSON the next time it generates the sing-box config.';
             reviewSummary.appendChild(note);
+        } else if (restarts.includes('Podkop') && selected.some(function(n) { return modes.includes(n); })) {
+            var warning = document.createElement('div');
+            warning.style.color = PT.color('warning');
+            warning.textContent = 'Podkop will regenerate sing-box JSON and replace temporary edits.';
+            reviewSummary.appendChild(warning);
         }
     }
 
@@ -725,9 +870,10 @@ function mount(PT) {
 
     PT.bindModal(reviewModal, [reviewCancelBtn, reviewCloseBtn], function() {
         ++reviewSequence;
+        invalidateCheck();
+        importWrapper = null;
         _pendingBundle = null;
         _pendingRaw = null;
-        reviewList.removeEventListener('change', updateBundleSummary);
         if (reviewCloseBtn.style.display !== 'none') {
             importFile.value = '';
             importOpenBtn.disabled = true;
@@ -736,6 +882,7 @@ function mount(PT) {
     });
 
     function finishImportModal() {
+        invalidateCheck();
         reviewConfirmBtn.style.display = 'none';
         reviewCancelBtn.style.display = 'none';
         reviewCloseBtn.style.display = '';
@@ -751,7 +898,8 @@ function mount(PT) {
 
     function restartAck(name, resp) {
         var item = record(resp.results) && resp.results[name];
-        if (record(resp.restarts) && Object.prototype.hasOwnProperty.call(resp.restarts, name) && record(resp.restarts[name])) return resp.restarts[name];
+        var service = serviceOf(name,item);
+        if (record(resp.restarts) && Object.hasOwn(resp.restarts,service) && record(resp.restarts[service])) return resp.restarts[service];
         if (record(item) && record(item.restart)) return item.restart;
         if (record(item) && (item.restarting === true || item.verification_required === true)) return item;
         if (name === 'podkop' && resp.restarting === true) return resp;
@@ -795,17 +943,18 @@ function mount(PT) {
             var details = typeof r.details === 'string' ? r.details : ack && typeof ack.details === 'string' ? ack.details : null;
             if (error) {
                 appendResultLine('is-fail', '\u2717 ' + label + ': ' + (r.applied === true ? 'changes saved; ' : '') + error, details);
-            } else if (isService(n)) {
+            } else if (isService(serviceOf(n,r))) {
                 var proof = proofs[n];
                 appendResultLine(proof && proof.confirmed === true ? 'is-ok' : 'is-skip', label + ': configuration saved. ' +
-                    (proof && proof.pending ? 'Restart requested; verifying process transition...' : processMessage(n, proof)), details);
+                    (proof && proof.pending ? 'Restart requested; verifying process transition...' : processMessage(serviceOf(n,r), proof)), details);
             } else {
-                appendResultLine('is-ok', '\u2713 ' + label + ': applied', details);
+                appendResultLine('is-ok', '\u2713 ' + label + (r.unchanged ? ': unchanged' : ': saved'), details);
             }
             if (typeof r.warning === 'string') appendResultLine('is-skip', label + ': ' + r.warning);
         }
         for (var k = 0; k < skipped.length; k++) {
-            appendResultLine('is-skip', '\u2013 skipped: ' + (ITEM_LABELS[skipped[k]] || skipped[k]));
+            appendResultLine('is-skip', '\u2013 skipped: ' +
+                (Object.hasOwn(ITEM_LABELS,skipped[k]) ? ITEM_LABELS[skipped[k]] : skipped[k].slice(0,80)));
         }
         selected.forEach(function(name) {
             if (!Object.prototype.hasOwnProperty.call(results, name) && skipped.indexOf(name) < 0)
@@ -821,7 +970,11 @@ function mount(PT) {
 
     function confirmBundleImport() {
         var selected = selectedBundleItems();
-        if (selected.length === 0) return;
+        if (!reviewed || !selected.length || JSON.stringify(selected) !== JSON.stringify(reviewed.chosen) ||
+            (reviewed.conflicts && !replaceMode.checked)) return;
+        var services = reviewed.services;
+        var fields = { items:selected.join(','), revision:reviewed.revision };
+        if (reviewed.conflicts) fields.replace = '1';
 
         var sequence = reviewSequence;
         importPending = true;
@@ -830,7 +983,7 @@ function mount(PT) {
         operationStatus(sequence, 'Applying selected bundle items...', 'info');
 
         PT.postJson(PT.urls.importBundle,
-            PT.contentForm(_pendingBundle.raw, { items: selected.join(',') }, 'bundle.json'),
+            PT.contentForm(_pendingBundle.raw, fields, 'bundle.json'),
             function(resp, error, xhr) {
                 var data = mutationPayload(resp, error), details = mutationDetails(data, error);
                 var results = data && record(data.results) ? data.results : {};
@@ -846,7 +999,9 @@ function mount(PT) {
                     (data.restarts === undefined || record(data.restarts) && Object.keys(data.restarts).every(function(name) {
                         return isService(name) && record(data.restarts[name]) && typeof data.restarts[name].success === 'boolean';
                     })) && names.every(function(name) {
-                        return Object.prototype.hasOwnProperty.call(ITEM_LABELS, name) && record(results[name]) && typeof results[name].ok === 'boolean';
+                        return selected.includes(name) && record(results[name]) && typeof results[name].ok === 'boolean' &&
+                            (!results[name].service || isService(results[name].service)) &&
+                            (!results[name].ok || (services[name] || null) === (isService(serviceOf(name,results[name])) ? serviceOf(name,results[name]) : null));
                     });
                 if (typed && !selected.every(function(name) { return Object.prototype.hasOwnProperty.call(results, name) || skipped.indexOf(name) >= 0; })) unknown = true;
                 if (!typed) {
@@ -864,10 +1019,10 @@ function mount(PT) {
                 var serviceTasks = {};
                 names.forEach(function(name) {
                     var item = results[name], ack = restartAck(name, data);
-                    if (isService(name) && item.ok === true && !itemError(item, ack) && ack && ack.success !== false &&
+                    if (isService(serviceOf(name,item)) && item.ok === true && !itemError(item, ack) && ack && ack.success !== false &&
                         (ack.restarting === true || item.restarting === true)) {
                         proofs[name] = { pending: true };
-                        var svc = serviceOf(name);
+                        var svc = serviceOf(name,item);
                         if (!serviceTasks[svc]) serviceTasks[svc] = { ack: ack, items: [] };
                         serviceTasks[svc].items.push(name);
                     }
@@ -878,12 +1033,14 @@ function mount(PT) {
                 if (sequence === reviewSequence) renderBundleResults(data, proofs, selected);
                 var pending = taskList.length;
                 function finish() {
-                    var completed = 0, failed = 0, applied = data.applied === true, unverified = 0;
+                    var completed = 0, failed = 0, applied = data.applied === true, unverified = new Set(), warnings = false;
                     names.forEach(function(name) {
                         var item = results[name];
                         if (item.ok === true && !itemError(item, restartAck(name, data))) completed++; else failed++;
                         applied = applied || item.applied === true;
-                        if (isService(name) && (item.ok === true || item.applied === true) && !(proofs[name] && proofs[name].confirmed === true)) unverified++;
+                        if (item.warning) warnings = true;
+                        var service = serviceOf(name,item);
+                        if (isService(service) && (item.ok === true || item.applied === true) && !proofs[name]?.confirmed) unverified.add(service);
                     });
                     var transportFailed = error && error.kind !== 'application';
                     var partial = data.success !== true || data.partial === true || failed > 0 || !!data.error || transportFailed || data.complete === false && completed > 0;
@@ -891,15 +1048,16 @@ function mount(PT) {
                         names.length === 0 && !data.error ? 'No selected items applied: ' :
                             partial ? (applied || completed > 0 ? 'Bundle partially applied: ' : 'Bundle import failed: ') : 'Bundle item results: ';
                     text += completed + ' accepted, ' + failed + ' failed, ' + visSkipped.length + ' skipped.';
-                    if (unverified > 0) text += ' ' + unverified + ' service restart(s) unverified; see per-item results.';
+                    if (unverified.size) text += ' ' + unverified.size + ' service restart(s) unverified; see per-item results.';
                     else if (taskList.length > 0) text += ' Requested service process transitions confirmed.';
+                    if (warnings) text += ' See item warnings.';
                     if (data.error) text += ' ' + data.error;
                     if (sequence === reviewSequence) {
                         renderBundleResults(data, proofs, selected);
                         if (results.podkop && (results.podkop.applied === true || results.podkop.ok === true) &&
                             (itemError(results.podkop, restartAck('podkop', data)) || !proofs.podkop || proofs.podkop.confirmed !== true)) reviewRollbackBtn.style.display = 'inline-block';
                     }
-                    finishOperation(sequence, text, unknown || failed > 0 || data.error || transportFailed ? 'error' : partial || unverified > 0 || visSkipped.length > 0 ? 'warning' : 'success', details, unknown);
+                    finishOperation(sequence, text, unknown || failed > 0 || data.error || transportFailed ? 'error' : partial || warnings || unverified.size || visSkipped.length > 0 ? 'warning' : 'success', details, unknown);
                 }
                 if (pending === 0) { finish(); return; }
                 operationStatus(sequence, 'Bundle items saved. Verifying requested service process transitions...', 'info');
@@ -914,7 +1072,7 @@ function mount(PT) {
                     }
                     serviceWatchers[svc].poll(done, done, task.ack);
                 });
-            });
+            }, 270000);
     }
 
     function confirmRawImport() {

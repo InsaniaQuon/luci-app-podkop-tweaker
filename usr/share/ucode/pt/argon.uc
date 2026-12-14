@@ -33,8 +33,12 @@ function appearance(section, strict) {
 	return result;
 }
 
+function enabled(app) {
+	return app?.settings?.['.type'] === 'settings' && (app.settings.show_argon_tab ?? '1') === '1';
+}
+
 function visible() {
-	return config.disk('podkop-tweaker').sections.settings?.show_argon_tab === '1';
+	return enabled(config.disk('podkop-tweaker').sections);
 }
 
 function settings(section) {
@@ -65,7 +69,7 @@ function context() {
 		if (s.mode in ['light','dark']) mode = s.mode;
 		break;
 	}
-	const result = { mode, appearance: appearance(app?.appearance), showArgon: app?.settings?.show_argon_tab === '1' };
+	const result = { mode, appearance: appearance(app?.appearance), showArgon: enabled(app) };
 	// A stale theme sheet must not hide a saved preference on the ten views.
 	// Never pass an unchecked UCI value to a CSS property.
 	try {
@@ -163,29 +167,34 @@ function inspect() {
 		font_families:sort(keys(families)), config_missing:current.raw == null };
 }
 
+function prepare(mode, input) {
+	available();
+	const prior = read();
+	const s = mode == 'reinject' ? prior.settings : settings(mode == 'reset' ? {} : input);
+	const css = plan(mode == 'reset' ? null : s,sheets());
+	let raw = prior.raw;
+	if (mode != 'reinject') {
+		const changes = {};
+		for (let k, v in s) changes[k] = v === '' ? null : v;
+		raw = edit.options(prior.raw ?? "config typography 'typography'\n",'typography','typography',changes);
+	}
+	return { mode, prior, s, css, raw };
+}
+
+// Caller holds argon-css across preparation and publication.
+function commit(p) {
+	const changed = p.raw !== p.prior.raw;
+	config.settled('argon');
+	if (changed) io.publish(path,p.raw,p.prior.raw,io.stat(path)?.mode ?? 0600);
+	try {
+		assert(edit.equal(p.s, read().settings), 'Typography readback failed');
+		inject(p.mode == 'reset' ? null : p.s, p.css);
+	} catch (e) { return { error:e.message, applied:changed, uci_saved:changed, unknown:true }; }
+	return { success:true, applied:true, settings:p.s, stale:p.mode == 'reset' };
+}
+
 function save(mode, input) {
-	return io.locked('argon-css', () => {
-		available();
-		const prior = read();
-		const s = mode == 'reinject' ? prior.settings : settings(mode == 'reset' ? {} : input);
-		const css = plan(mode == 'reset' ? null : s,sheets());
-		let changed = false;
-		if (mode != 'reinject') {
-			const changes = {};
-			for (let k, v in s) changes[k] = v === '' ? null : v;
-			const raw = edit.options(prior.raw ?? "config typography 'typography'\n",'typography','typography',changes);
-			config.settled('argon');
-			if (raw !== prior.raw) {
-				io.publish(path,raw,prior.raw,io.stat(path)?.mode ?? 0600);
-				changed = true;
-			}
-		}
-		try {
-			assert(edit.equal(s, read().settings), 'Typography readback failed');
-			inject(mode == 'reset' ? null : s, css);
-		} catch (e) { return { error:e.message, applied:changed, uci_saved:changed, unknown:true }; }
-		return { success:true, applied:true, settings:s, stale:mode == 'reset' };
-	});
+	return io.locked('argon-css', () => commit(prepare(mode,input)));
 }
 
 function appearanceAction(mode, p) {
@@ -223,4 +232,4 @@ function routes(api) {
 	api.tweaker_appearance_colors_reset = change('colors');
 }
 
-return { context, visible, appearance, settings, block, replaceBlock, inspect, inject, read, save, routes };
+return { context, visible, enabled, appearance, settings, block, replaceBlock, inspect, inject, read, prepare, commit, save, routes };

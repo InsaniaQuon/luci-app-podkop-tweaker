@@ -1,2 +1,2 @@
 'use strict';
-return { version: '5.1.2', revision: 1 };
+return { version: '5.2.0', revision: 2 };

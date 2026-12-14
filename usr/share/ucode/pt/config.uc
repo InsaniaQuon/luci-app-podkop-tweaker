@@ -37,11 +37,14 @@ function checkedPath(podkop, singbox) {
 		'Podkop and sing-box must use the same absolute JSON path');
 	for (let part in slice(split(path, '/'), 1))
 		assert(length(part) && part != '.' && part != '..', 'Invalid sing-box path');
+	assert(path !== '/etc/config/podkop-tweaker-subs.json' && path !== '/etc/podkop-tweaker-argon-update.json' &&
+		index(path,'/etc/podkop-tweaker-v5/') !== 0 && index(path,'/tmp/pt-v5/') !== 0,
+		'The sing-box path overlaps Tweaker state');
 	return path;
 }
 
-function configPath(podkop) {
-	const path = checkedPath(podkop ?? disk('podkop').sections, disk('sing-box').sections);
+function configPath(podkop, singbox) {
+	const path = checkedPath(podkop ?? disk('podkop').sections, singbox ?? disk('sing-box').sections);
 	assert(fs.realpath(fs.dirname(path)) === fs.dirname(path), 'Invalid sing-box directory');
 	return path;
 }
@@ -78,6 +81,7 @@ function describe(key) {
 function write(spec, raw, opts) {
 	const key = spec.key, path = spec.path, cap = spec.cap;
 	const prior = io.read(path, cap, true);
+	if (exists(opts,'expected')) assert(opts.expected === prior, 'Configuration changed after review');
 	if (opts.restore) raw = io.read(spec.backup, cap);
 	validate(key, raw);
 	if (opts.skip && prior === raw) return { success: true, unchanged: true };

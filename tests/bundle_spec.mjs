@@ -4,6 +4,11 @@ import { mount } from './view.mjs';
 const page = () => mount('import-export',{info:{showArgon:false},backups:{auto_backup_time:'synthetic'}});
 const headers = {'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="fixture.json"'};
 const bytes = new Uint8Array([0,10,128,255]);
+const revision = 'ab'.repeat(32);
+const checked = (chosen,services={},changes={}) => ({
+    available:chosen, chosen, services, revision, conflicts:0, ready:true,
+    checks:Object.fromEntries(chosen.map(n=>[n,{ok:true}])), ...changes
+});
 {
     const {get,el,document,downloads} = await page();
     const backup = document.querySelector('[data-action="backup-auto"]');
@@ -17,16 +22,23 @@ const bytes = new Uint8Array([0,10,128,255]);
     assert.match(el('backup-download-status').textContent,/Expected a file/);
     assert.deepEqual(downloads,[]);
     el('export-open').click();
-    const selected = () => el('export-list').querySelectorAll('input:checked').map(n => n.value);
-    assert.deepEqual(selected(),['podkop','stubby','tweaker','subs']);
+    const selected = () => el('export-list').querySelectorAll('input:checked').filter(n=>n!==el('export-wrapper')).map(n => n.value);
+    assert.deepEqual(selected(),['tweaker','stubby','podkop','subs','wrapper-fragment','wrapper-finalmask']);
+    const wrapper = el('export-wrapper');
+    wrapper.checked = false;
+    wrapper.emit('change');
+    assert.deepEqual(selected(),['tweaker','stubby','podkop','subs']);
+    const mask = el('export-list').querySelector('[value="wrapper-finalmask"]');
+    mask.checked = true; mask.emit('change');
+    assert(wrapper.indeterminate && !wrapper.checked && !selected().includes('wrapper-fragment'));
     el('export-all').click();
-    assert.deepEqual(selected(),['podkop','stubby','singbox','singbox-uci','tweaker','subs']);
+    assert.deepEqual(selected(),['tweaker','stubby','podkop','subs','wrapper-fragment','wrapper-finalmask','singbox-uci','singbox']);
     el('export-confirm').click();
     const req = get('export_bundle');
     assert.equal(req.url.searchParams.get('items'),selected().join(','));
     req.reply(new TextEncoder().encode('{"error":"Synthetic read error"}'),500,{'Content-Type':'application/json'});
     assert.match(el('export-download-status').textContent,/Synthetic read error/);
-    assert.equal(selected().length,6);
+    assert.equal(selected().length,8);
     el('export-confirm').click();
     const late = get('export_bundle');
     el('export-cancel').click();
@@ -34,16 +46,19 @@ const bytes = new Uint8Array([0,10,128,255]);
     el('export-confirm').click();
     late.reply(bytes,200,headers);
     assert(late.aborted && el('export-confirm').disabled);
-    get('export_bundle').reply(bytes,200,headers);
+    const download = new TextEncoder().encode(JSON.stringify({format:'podkop-tweaker-bundle',version:2,
+        items:{podkop:{content:'synthetic'}},omitted:{stubby:{reason:'not_found'}}}));
+    get('export_bundle').reply(download,200,headers);
     assert.equal(downloads.length,1);
     assert.equal(downloads[0].name,'fixture.json');
-    assert.deepEqual(await downloads[0].blob.bytes(),bytes);
+    assert.deepEqual(await downloads[0].blob.bytes(),download);
+    assert.match(el('export-report').textContent,/Included 1 of 8.*\nOmitted: .*Stubby config \(not found\)/);
     assert.equal(el('export-modal').style.display,'none');
 }
 
 {
     const path = '/tmp/fixture-active.json';
-    const {el,posts} = await mount('import-export',{backups:{config_path:path}});
+    const {el,post,posts,tick} = await mount('import-export',{backups:{config_path:path}});
     const file = el('import-file'), summary = el('import-summary');
     function review(value) {
         const text = JSON.stringify(value);
@@ -60,17 +75,92 @@ const bytes = new Uint8Array([0,10,128,255]);
     assert.doesNotMatch(summary.textContent,/fixture-active|sing-box/);
     el('import-cancel').click();
     review({format:'podkop-tweaker-bundle',version:1,items:{podkop:{},'singbox-uci':{},singbox:{}}});
+    assert(el('import-confirm').disabled);
+    post('preflight_bundle').reply(checked(['podkop','singbox-uci','singbox'],{podkop:'podkop','singbox-uci':'podkop',singbox:'podkop'}));
     assert(!summary.textContent.includes(path));
     assert.match(summary.textContent,/overwrite.*immediately/);
-    assert.equal(summary.children[1].textContent.split('sing-box').length-1,1);
+    assert.equal(summary.children[1].textContent,'Restart after import: Podkop');
     const [podkop,service] = el('import-review-list').querySelectorAll('input');
     podkop.checked = false;
     podkop.emit('change');
     assert(!summary.textContent.includes(path));
+    tick(200);
+    const late = post('preflight_bundle');
     service.checked = false;
     service.emit('change');
     assert(summary.textContent.includes(path));
+    tick(200);
+    late.reply(checked(['singbox-uci','singbox']));
+    assert(el('import-confirm').disabled);
+    post('preflight_bundle').reply(checked(['singbox'],{singbox:'singbox'},{ready:false,checks:{singbox:{ok:false,error:'Invalid file'}}}));
+    assert(el('import-confirm').disabled && el('preflight').textContent.includes('Invalid file'));
+    assert(!posts.includes('import_bundle'));
+}
+
+{
+    const {el,post,tick,posts} = await page();
+    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:1,items:{tweaker:{content:'synthetic'}}});
+    el('import-file').files = [{name:'legacy.json',size:text.length,text}];
+    el('import-file').emit('change');
+    el('import-open').click();
+    const stale = post('preflight_bundle');
+    el('import-cancel').click();
+    el('import-open').click();
+    const names = ['tweaker','wrapper-fragment','wrapper-finalmask'];
+    post('preflight_bundle').reply(checked(names));
+    stale.reply(checked(['tweaker']));
+    const [app,parent,fragment] = el('import-review-list').querySelectorAll('input');
+    app.checked = fragment.checked = false;
+    fragment.emit('change'); tick(200);
+    assert(parent.indeterminate && el('import-confirm').disabled);
+    const review = post('preflight_bundle');
+    assert.equal(review.form.get('items'),'wrapper-finalmask');
+    review.reply(checked(['wrapper-finalmask'],{'wrapper-finalmask':'podkop'},{available:names,conflicts:1}));
+    assert(el('import-confirm').disabled && el('replace-row').style.display==='grid');
+    el('replace-mode').checked = true; el('replace-mode').emit('change');
+    el('import-confirm').click();
+    const apply = post('import_bundle');
+    assert.equal(apply.form.get('items'),'wrapper-finalmask');
+    assert.equal(apply.form.get('replace'),'1');
+    assert.equal(apply.form.get('revision'),revision);
+    apply.ontimeout();
+    el('import-confirm').click();
+    assert.equal(posts.filter(n=>n==='import_bundle').length,1);
+}
+
+{
+    const {el,post,get,requests,tick,posts} = await page();
+    get('service_status').reply({running:false});
+    get('stubby_service_status').reply({running:false});
+    const names = ['stubby','podkop','wrapper-fragment','singbox-uci','singbox'];
+    const items = Object.fromEntries(names.map(n=>[n,{}]));
+    function open(version) {
+        const text = JSON.stringify({format:'podkop-tweaker-bundle',version,items});
+        el('import-file').files = [{name:'bundle.json',size:text.length,text}];
+        el('import-file').emit('change');
+        el('import-open').click();
+    }
+    open(3);
+    assert.match(el('import-status').textContent,/unsupported/);
     assert.deepEqual(posts,[]);
+    open(2);
+    const services = Object.fromEntries(names.slice(1).map(n=>[n,'podkop']));
+    const response = checked(names,services);
+    const warning = 'Stubby is not installed.';
+    response.checks.stubby.warning = warning;
+    post('preflight_bundle').reply(response);
+    assert(!el('import-confirm').disabled && el('preflight').textContent.includes(warning));
+    el('import-confirm').click();
+    const results = Object.fromEntries(names.map(n=>[n,{ok:true,applied:true,service:services[n] ?? null}]));
+    results.stubby.warning = warning;
+    const podkop = {success:true,restarting:true,verification_required:true,previous_identity_known:true,previous_running:false};
+    post('import_bundle').reply({success:true,complete:true,results,restarts:{podkop}});
+    tick(2000);
+    assert.equal(requests.filter(r=>r.action==='service_status').length,1);
+    get('service_status').reply({running:true,pid:'22',instance:'22:21'});
+    assert.match(el('import-status').textContent,/5 accepted.*confirmed.*warnings/);
+    assert(!el('import-results').textContent.includes('unconfirmed'));
+    assert.equal(el('import-results').textContent.split('new process instance confirmed').length-1,4);
 }
 
 for (const mode of ['partial','missing','closed']) {
@@ -81,12 +171,14 @@ for (const mode of ['partial','missing','closed']) {
     file.files = [{name:'fixture.json',size:text.length,text}];
     file.emit('change');
     el('import-open').click();
+    post('preflight_bundle').reply(checked(['tweaker','singbox-uci','singbox'],{singbox:'singbox','singbox-uci':'singbox'}));
     const boxes = el('import-review-list').querySelectorAll('input');
-    assert.deepEqual(boxes.map(n => n.value),['singbox','singbox-uci','tweaker','future']);
+    assert.deepEqual(boxes.map(n => n.value),['tweaker','singbox-uci','singbox','future']);
     assert(boxes.at(-1).disabled && !boxes.at(-1).checked);
     el('import-confirm').click(); el('import-confirm').click();
     const req = post('import_bundle');
-    assert.equal(req.form.get('items'),'singbox,singbox-uci,tweaker');
+    assert.equal(req.form.get('items'),'tweaker,singbox-uci,singbox');
+    assert.equal(req.form.get('revision'),revision);
     assert.equal(await req.form.get('content_file').text(),text);
     if (mode === 'closed') el('import-cancel').click();
     if (mode === 'missing') {
@@ -113,6 +205,6 @@ for (const mode of ['partial','missing','closed']) {
             assert.doesNotMatch(el('import-results').textContent,/fragment|argon/i);
         }
     }
-    assert.deepEqual(posts,['import_bundle']);
+    assert.deepEqual(posts,['preflight_bundle','import_bundle']);
 }
-console.log('PASS: binary downloads, cancellation, hidden bundle items, incomplete results and shared restart verification');
+console.log('PASS: export reporting, v1/v2 reviews, stale checks, explicit replacement, incomplete results and shared restart verification');

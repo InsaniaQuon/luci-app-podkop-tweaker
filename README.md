@@ -10,11 +10,30 @@ OpenWrt. Tweaker 5.x uses LuCI JavaScript views and ucode.
 - **Sing-box Config** — edit, validate and roll back `config.json`. Choose Fragment or FinalMask for individual outbounds; the wrapper applies saved rules before sing-box starts.
 - **Diagnostics** — DNS chain, local DNS/proxy/end-to-end tests, manual browser DNS observation, Podkop Diagnostics shortcut and JSON run log
 - **Subscriptions** — vless/vmess/ss/trojan subscriptions per proxy slot, manual/cron/WAN updates, scheduler status and journal
-- **Import/Export** — back up selected items as a JSON bundle or download automatic backups. Before importing a bundle or a single file, review the affected items and service restarts.
+- **Import/Export** — create a selective JSON backup, restore a bundle or a single configuration file, and download automatic backups
 - **System Information** — check component versions, update Podkop via ttyd, update Argon and installed translations, or update, roll back and switch between slim and full builds of podkop-engine
 - **Updates** — install signed 5.x releases from GitHub or a local archive, reinstall the same version locally and clear LuCI caches
 - **Argon Config** (optional) — global theme typography and app appearance profiles, monospace settings and status colors with live preview
 - **Copy text** — clipboard controls for editors, logs, diagrams, diff previews and complete error details
+
+### Bundle backups (5.2.0+)
+
+**Import/Export → Export Bundle** includes Tweaker settings, Argon typography
+when available, Stubby, Podkop, subscriptions and the saved **Outbound Wrapper**
+policy by default. The sing-box service settings and active JSON are opt-in.
+After export, check the file size, included items and reasons for any omissions.
+Keep backups private: they can contain credentials and subscription URLs.
+
+Restore **Fragment** or **FinalMask** independently of Tweaker settings and
+sing-box JSON. Temporary JSON edits are not saved policies. Review unresolved
+assignments and confirm any change from one mode to the other. If the Wrapper
+needs repair, use **Repair** and then **Apply** in **Sing-box Config**.
+
+Before writing, Tweaker checks the selection against the configurations that
+will remain on the router. It accepts Bundle v2 and older v1 backups. Restore
+does not download subscriptions or require working internet, DNS or proxies.
+Review the individual results and service restarts. Restarting Podkop regenerates
+sing-box JSON and may immediately replace an imported copy.
 
 ## Requirements
 
@@ -91,24 +110,27 @@ Choose **Update** for a newer version or **Reinstall** for the same version.
 
 ## Argon Config (optional)
 
-The tab is **hidden by default**. It provides typography and sidebar settings for
-the [Argon theme](https://github.com/jerrykuku/luci-theme-argon) with live preview.
+From **5.2.0**, the tab is **visible by default** on new installations and
+when `show_argon_tab` is unset. Updates preserve an explicit `0` or `1`.
+The tab provides typography and sidebar settings for the
+[Argon theme](https://github.com/jerrykuku/luci-theme-argon) with live preview.
+Hiding it also hides Argon typography in **Import/Export**.
 **System Information → Update Theme** works even when the tab is hidden.
 It requires Argon **3.0.0 or later** on OpenWrt 25.12.4+ with APK 3 and
 updates only the theme and installed translations. If an update is interrupted,
 check the saved stage and use **Resume Theme Update**.
 
-Enable the tab via SSH:
-
-```sh
-uci set podkop-tweaker.settings.show_argon_tab='1'
-uci commit podkop-tweaker
-```
-
-To hide the tab again:
+Hide the tab via SSH:
 
 ```sh
 uci set podkop-tweaker.settings.show_argon_tab='0'
+uci commit podkop-tweaker
+```
+
+To show the tab again:
+
+```sh
+uci set podkop-tweaker.settings.show_argon_tab='1'
 uci commit podkop-tweaker
 ```
 

@@ -61,8 +61,8 @@ function status() {
 		hotplug: { ...file(hook, wan), enabled: s.auto_update_on_restart }, log_window_bytes: limit };
 }
 
-// Call under subscriptions. Only the exact owned command and hook are replaceable.
-function apply(s) {
+// Read-only part of Apply, also used to check a bundle before writing.
+function prepare(s) {
 	const expected = line(s);
 	const before = io.read(cron, limit, true), jobs = plan(before ?? '', expected);
 	const old = io.read(hook, limit, true);
@@ -71,6 +71,12 @@ function apply(s) {
 		const current = file(launcher, script);
 		assert(current.matches && current.executable, 'Automatic launcher requires repair');
 	}
+	return { before, jobs, old };
+}
+
+// Call under subscriptions. Only the exact owned command and hook are replaceable.
+function apply(s) {
+	const ready = prepare(s), before = ready.before, jobs = ready.jobs, old = ready.old;
 	if (!jobs.matches) io.staged('/tmp/pt-subscriptions.cron', jobs.next, temp => {
 		assert(io.read(cron, limit, true) === before, 'Crontab changed');
 		const result = io.exec(['crontab',temp], 5);
@@ -105,4 +111,4 @@ function save(p) {
 	});
 }
 
-return { line, plan, settings, apply, status, save, script, wan };
+return { line, plan, settings, prepare, apply, status, save, script, wan };

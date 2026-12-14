@@ -111,16 +111,24 @@ function reconcile(state, now, seed) {
 	return removed;
 }
 
-function inspect(seed, initialPolicy) {
-	assert(settled(), 'Pending LuCI apply');
-	const snap = subs.snapshot();
+function verifyLive(disk) {
 	const live = cursor('/etc/config', '/tmp/.uci', '').get_all('podkop');
-	verify(snap.disk.raw, snap.disk.sections, live);
+	verify(disk.raw, disk.sections, live);
+}
+
+function refresh(snap, seed, initialPolicy) {
 	const boot = trim(fs.readfile('/proc/sys/kernel/random/boot_id', 64));
 	assert(match(boot, /^[a-f0-9-]{36}$/));
 	const now = capture(snap, boot, initialPolicy ?? subs.policy());
 	const removed = reconcile(snap.stored.state, now, seed);
 	return { snap, removed };
+}
+
+function inspect(seed, initialPolicy) {
+	assert(settled(), 'Pending LuCI apply');
+	const snap = subs.snapshot();
+	verifyLive(snap.disk);
+	return refresh(snap,seed,initialPolicy);
 }
 
 function run(seed) {
@@ -167,4 +175,4 @@ function enable() {
 	return true;
 }
 
-return { inspect, verify, capture, reconcile, wake, run, listen, enable };
+return { inspect, settled, verify, verifyLive, refresh, capture, reconcile, wake, run, listen, enable };

@@ -87,7 +87,7 @@ for (let raw in [part('content_file','abc',true),file+file,part('archive','abc')
 	file+part('other','extra',true)]) denied(400,upload,{mime:multi,body:token+raw+end,chunk:7});
 denied(403,upload,{mime:multi,body:file+end});
 for (let name, limit in {save_config:1048576,save_stubby_config:1048576,save_singbox_config:2097152,
-	upload_update:2097152,import_bundle:4194304}) {
+	upload_update:2097152,preflight_bundle:4194304,import_bundle:4194304}) {
 	const field = name == upload ? 'archive' : 'content_file';
 	const sample = '\x00\xff\r\n' + check.bytes(limit-4);
 	const body = part(field,sample,true) + token + end;
@@ -121,6 +121,19 @@ const editor = send('read_singbox_config',{verb:'GET',acl:read});
 assert(editor.raw === content && index(editor.headers,`x-pt-config-path: ${active}`) >= 0);
 const download = send('export_singbox_config',{verb:'GET',acl:read});
 assert(download.raw === content && index(download.headers,'x-pt-config-path:') < 0);
+const settings = '/etc/config/podkop-tweaker';
+io.exclusive(settings,"config settings 'settings'\n option show_argon_tab '0'\n");
+const pack = send('export_bundle',{verb:'GET',query:'items=tweaker%2Cwrapper-fragment',acl:read});
+const dataSet = io.decode(pack.raw);
+assert(dataSet.version === 2 && length(dataSet.items) === 2 && dataSet.items['wrapper-fragment']);
+assert(index(pack.headers,`content-length: ${length(pack.raw)}`) >= 0);
+const uploadPart = token + part('items','tweaker') + part('content_file',pack.raw,true);
+const review = send('preflight_bundle',{mime:multi,body:uploadPart+end,chunk:13}).data;
+assert(review.ready && length(review.revision) === 64 && !io.stat(settings+'.bundle-backup'));
+const missing = send('import_bundle',{mime:multi,body:uploadPart+end}).data;
+assert(missing.error && !missing.applied && !io.stat(settings+'.bundle-backup'));
+const result = send('import_bundle',{mime:multi,body:uploadPart+part('revision',review.revision)+end}).data;
+assert(result.complete && result.results.tweaker.ok && io.read(settings+'.bundle-backup',1024) === dataSet.items.tweaker.content);
 io.publish('/etc/config/sing-box',replace(service,active,'/tmp/other.json'),service);
 const mismatch = send('read_singbox_config',{verb:'GET',acl:read});
 assert(mismatch.data?.status === 500 && index(mismatch.headers,'x-pt-config-path:') < 0);
