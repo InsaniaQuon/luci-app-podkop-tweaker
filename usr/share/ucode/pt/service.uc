@@ -5,12 +5,22 @@ const names = { podkop: 'podkop', stubby: 'stubby', singbox: 'sing-box', sync: '
 
 function identify(reply, name) {
 	if (type(reply) != 'object') return { error: 'Cannot query procd' };
-	if (!exists(reply, name)) return { running: false };
-	const instances = reply[name]?.instances;
-	if (type(instances) != 'object') return { error: 'Invalid procd service' };
+	if (!length(reply)) return { running: false };
+	// A filtered, non-verbose service.list omits instances for a registration
+	// with only triggers. A malformed reply must never prove a stopped service.
+	const entry = reply[name];
+	if (length(reply) != 1 || type(entry) != 'object' ||
+		(exists(entry,'autostart') && type(entry.autostart) != 'bool') ||
+		(exists(entry,'data') && type(entry.data) != 'object') ||
+		(exists(entry,'instances') && type(entry.instances) != 'object'))
+		return { error: 'Invalid procd service' };
+	for (let field in keys(entry))
+		if (!(field in ['autostart','data','instances'])) return { error: 'Invalid procd service' };
+	if (!exists(entry,'instances')) return { running: false };
 	let pid;
-	for (let key, row in instances) {
-		if (type(row?.running) != 'bool') return { error: 'Invalid procd instance' };
+	for (let key, row in entry.instances) {
+		if (type(row) != 'object' || type(row.running) != 'bool' || (!row.running && exists(row,'pid')))
+			return { error: 'Invalid procd instance' };
 		if (!row.running) continue;
 		if (pid || type(row.pid) != 'int' || row.pid < 1) return { error: 'Ambiguous service process' };
 		pid = row.pid;
@@ -27,7 +37,10 @@ function status(key) {
 	const bus = connect(null, 3);
 	if (!bus) return { error: 'ubus unavailable' };
 	let reply;
-	try { reply = bus.call('service', 'list', { name }); } catch (e) {}
+	try {
+		const result = bus.call('service', 'list', { name });
+		if (!bus.error()) reply = result;
+	} catch (e) {}
 	bus.disconnect();
 	return identify(reply, name);
 }

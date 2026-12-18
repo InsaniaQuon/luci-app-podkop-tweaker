@@ -78,6 +78,13 @@ function describe(key) {
 	return { key, path, backup: path + '.auto-backup', cap: key == 'singbox' ? JSON_MAX : UCI_MAX };
 }
 
+function backupWarning(prior, path) {
+	const reason = length(trim(prior)) ? 'failed validation' : 'was empty';
+	const saved = io.stat(path);
+	return `Backup skipped: previous configuration ${reason}.` +
+		(saved?.type === 'file' && saved.size ? ' Existing backup left unchanged.' : '');
+}
+
 function write(spec, raw, opts) {
 	const key = spec.key, path = spec.path, cap = spec.cap;
 	const prior = io.read(path, cap, true);
@@ -88,17 +95,16 @@ function write(spec, raw, opts) {
 	const mode = io.stat(path)?.mode ?? 0600;
 	assert(mode <= 0777 && !(mode & 0111), 'Invalid configuration permissions');
 	let warning;
-	if (!opts.restore && prior != null) {
+	// A fresh Stubby installation can deliberately have no configuration yet.
+	if (!opts.restore && prior != null && (key !== 'stubby' || length(trim(prior)))) {
+		const backup = opts.backup ?? spec.backup;
 		try { validate(key, prior); }
 		catch (e) {
 			if (index(e.message, 'Invalid ') != 0 && index(e.message, 'sing-box check failed:') != 0 &&
 				index(e.message, 'Syntax error') != 0) die(e.message);
-			warning = 'Previous backup retained: current configuration did not validate';
+			warning = backupWarning(prior, backup);
 		}
-		if (!warning) {
-			const backup = opts.backup ?? spec.backup;
-			io.publish(backup, prior, io.read(backup, cap, true));
-		}
+		if (!warning) io.publish(backup, prior, io.read(backup, cap, true));
 	}
 	if (key != 'singbox') settled(key);
 	if (opts.recheck) opts.recheck();
@@ -155,4 +161,4 @@ function routes(api) {
 	register(api, 'singbox', 'singbox-config.json', 'singbox-backup.json');
 }
 
-return { parse, settled, disk, active, configPath, checkedPath, validate, describe, write, apply, routes, UCI_MAX, JSON_MAX };
+return { parse, settled, disk, active, configPath, checkedPath, validate, describe, backupWarning, write, apply, routes, UCI_MAX, JSON_MAX };

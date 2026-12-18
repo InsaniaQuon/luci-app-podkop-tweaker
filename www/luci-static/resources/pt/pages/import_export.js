@@ -889,10 +889,20 @@ function mount(PT) {
         setTimeout(refreshStubbyStatus, 4000);
     }
 
-    function appendResultLine(cls, text, details, role) {
+    function warningCount(item) {
+        if (typeof item.warning !== 'string' || !item.warning.trim()) return 0;
+        return Number.isSafeInteger(item.warning_count) && item.warning_count > 0 ? item.warning_count : 1;
+    }
+
+    function appendResultLine(cls, text, details, item) {
         var div = document.createElement('div');
         div.className = cls;
-        showNotice(div, text, role || (cls === 'is-fail' ? 'error' : cls === 'is-ok' ? 'success' : 'warning'), details);
+        showNotice(div, text, cls === 'is-fail' ? 'error' : cls === 'is-ok' ? 'success' : 'warning', details);
+        if (item && warningCount(item)) {
+            var note = document.createElement('div');
+            showNotice(note, '\u21b3 ' + item.warning, 'warning');
+            div.appendChild(note);
+        }
         reviewResults.appendChild(div);
     }
 
@@ -942,15 +952,15 @@ function mount(PT) {
             var ack = restartAck(n, resp), error = itemError(r, ack);
             var details = typeof r.details === 'string' ? r.details : ack && typeof ack.details === 'string' ? ack.details : null;
             if (error) {
-                appendResultLine('is-fail', '\u2717 ' + label + ': ' + (r.applied === true ? 'changes saved; ' : '') + error, details);
+                appendResultLine('is-fail', '\u2717 ' + label + ': ' + (r.applied === true ? 'changes saved; ' : '') + error, details, r);
             } else if (isService(serviceOf(n,r))) {
-                var proof = proofs[n];
-                appendResultLine(proof && proof.confirmed === true ? 'is-ok' : 'is-skip', label + ': configuration saved. ' +
-                    (proof && proof.pending ? 'Restart requested; verifying process transition...' : processMessage(serviceOf(n,r), proof)), details);
+                var proof = proofs[n], confirmed = proof && proof.confirmed === true;
+                var message = proof && proof.pending ? 'Restart requested; verifying process transition...' :
+                    confirmed && n === 'stubby' ? 'New process confirmed.' : processMessage(serviceOf(n,r), proof);
+                appendResultLine(confirmed ? 'is-ok' : 'is-skip', (confirmed ? '\u2713 ' : '') + label + ': saved. ' + message, details, r);
             } else {
-                appendResultLine('is-ok', '\u2713 ' + label + (r.unchanged ? ': unchanged' : ': saved'), details);
+                appendResultLine('is-ok', '\u2713 ' + label + (r.unchanged ? ': unchanged' : ': saved'), details, r);
             }
-            if (typeof r.warning === 'string') appendResultLine('is-skip', label + ': ' + r.warning);
         }
         for (var k = 0; k < skipped.length; k++) {
             appendResultLine('is-skip', '\u2013 skipped: ' +
@@ -1033,12 +1043,12 @@ function mount(PT) {
                 if (sequence === reviewSequence) renderBundleResults(data, proofs, selected);
                 var pending = taskList.length;
                 function finish() {
-                    var completed = 0, failed = 0, applied = data.applied === true, unverified = new Set(), warnings = false;
+                    var completed = 0, failed = 0, applied = data.applied === true, unverified = new Set(), warnings = 0;
                     names.forEach(function(name) {
                         var item = results[name];
                         if (item.ok === true && !itemError(item, restartAck(name, data))) completed++; else failed++;
                         applied = applied || item.applied === true;
-                        if (item.warning) warnings = true;
+                        warnings += warningCount(item);
                         var service = serviceOf(name,item);
                         if (isService(service) && (item.ok === true || item.applied === true) && !proofs[name]?.confirmed) unverified.add(service);
                     });
@@ -1047,10 +1057,10 @@ function mount(PT) {
                     var text = unknown ? (applied || completed > 0 ? 'Bundle partially applied; finishing result incomplete. ' : 'Bundle result incomplete. ') + 'Inspect configurations and reload before another import. ' :
                         names.length === 0 && !data.error ? 'No selected items applied: ' :
                             partial ? (applied || completed > 0 ? 'Bundle partially applied: ' : 'Bundle import failed: ') : 'Bundle item results: ';
-                    text += completed + ' accepted, ' + failed + ' failed, ' + visSkipped.length + ' skipped.';
+                    text += completed + ' accepted, ' + failed + ' failed, ' + visSkipped.length + ' skipped';
+                    text += warnings ? ', ' + warnings + (warnings === 1 ? ' warning.' : ' warnings.') : '.';
                     if (unverified.size) text += ' ' + unverified.size + ' service restart(s) unverified; see per-item results.';
                     else if (taskList.length > 0) text += ' Requested service process transitions confirmed.';
-                    if (warnings) text += ' See item warnings.';
                     if (data.error) text += ' ' + data.error;
                     if (sequence === reviewSequence) {
                         renderBundleResults(data, proofs, selected);

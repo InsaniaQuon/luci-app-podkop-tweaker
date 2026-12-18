@@ -155,15 +155,48 @@ const checked = (chosen,services={},changes={}) => ({
     assert(!el('import-confirm').disabled && el('preflight').textContent.includes(warning));
     el('import-confirm').click();
     const results = Object.fromEntries(names.map(n=>[n,{ok:true,applied:true,service:services[n] ?? null}]));
-    results.stubby.warning = warning;
+    results.stubby.warning = 'Backup skipped: previous configuration failed validation. ' + warning;
+    results.stubby.warning_count = 2;
     const podkop = {success:true,restarting:true,verification_required:true,previous_identity_known:true,previous_running:false};
     post('import_bundle').reply({success:true,complete:true,results,restarts:{podkop}});
     tick(2000);
     assert.equal(requests.filter(r=>r.action==='service_status').length,1);
     get('service_status').reply({running:true,pid:'22',instance:'22:21'});
-    assert.match(el('import-status').textContent,/5 accepted.*confirmed.*warnings/);
+    assert.match(el('import-status').textContent,/5 accepted, 0 failed, 0 skipped, 2 warnings\. .*confirmed/);
+    assert.equal(el('import-results').children.length,5);
+    assert.match(el('import-results').children[0].textContent,/Backup skipped: .*failed validation\. Stubby is not installed\./);
     assert(!el('import-results').textContent.includes('unconfirmed'));
     assert.equal(el('import-results').textContent.split('new process instance confirmed').length-1,4);
+}
+
+{
+    const {el,get,post,tick,requests} = await mount('import-export',{backups:{}});
+    get('service_status').reply({running:false});
+    get('stubby_service_status').reply({running:false});
+    const names = ['tweaker','argon','stubby','podkop','subs','wrapper-fragment','wrapper-finalmask'];
+    const items = Object.fromEntries(names.map(n=>[n,{}]));
+    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:2,items});
+    el('import-file').files = [{name:'bundle.json',size:text.length,text}];
+    el('import-file').emit('change');
+    el('import-open').click();
+    const services = {stubby:'stubby',podkop:'podkop','wrapper-finalmask':'podkop'};
+    post('preflight_bundle').reply(checked(names,services));
+    el('import-confirm').click();
+    const results = Object.fromEntries(names.map(n=>[n,{ok:true,applied:true,service:services[n] ?? null}]));
+    results['wrapper-fragment'] = {ok:true,unchanged:true,service:null};
+    const started = {success:true,restarting:true,verification_required:true,previous_identity_known:true,previous_running:false};
+    post('import_bundle').reply({success:true,complete:true,results,restarts:{stubby:started,podkop:started}});
+    tick(2000);
+    for (const action of ['stubby_service_status','service_status'])
+        assert.equal(requests.filter(r=>r.action===action).length,1);
+    get('stubby_service_status').reply({running:true,pid:'11',instance:'11:42'});
+    get('service_status').reply({running:true,pid:'22',instance:'22:53'});
+    const list = el('import-results');
+    assert.equal(list.children.length,7);
+    assert.equal(list.textContent.match(/Stubby/g).length,1);
+    assert.equal(list.children[2].textContent,'✓ Stubby config: saved. New process confirmed.');
+    assert.match(el('import-status').textContent,/7 accepted, 0 failed, 0 skipped\. .*confirmed/);
+    assert.doesNotMatch(el('import-status').textContent,/warning/i);
 }
 
 for (const mode of ['partial','missing','closed']) {

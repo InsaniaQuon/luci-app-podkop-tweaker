@@ -9,7 +9,7 @@ bus.connect = () => ({
 		assert(object === 'service' && method === 'list' && p.name === 'uhttpd');
 		return {uhttpd:{instances:{main:{running:true,pid}}}};
 	},
-	disconnect:() => {}
+	error:() => null, disconnect:() => {}
 });
 const http = loadfile('tests/http.uc')(), web = require('pt.web'), sys = require('pt.system');
 const reject = loadfile('tests/checks.uc')().reject;

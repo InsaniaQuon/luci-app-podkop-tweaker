@@ -159,6 +159,14 @@ const missing = review(request(selected));
 assert(missing.v.checks.stubby.warning && !missing.v.services.stubby);
 assert(restore(review(request(selected,'stubby'))).results.stubby.service === null);
 assert(fs.unlink(stub+'.auto-backup'));
+io.publish(stub,'',stubby);
+const absent = restore(review(request(selected,'stubby'))).results.stubby;
+assert(absent.ok && absent.warning_count === 1 && absent.warning === missing.v.checks.stubby.warning &&
+	!io.stat(stub+'.auto-backup'));
+io.publish(stub,'invalid',stubby);
+const both = restore(review(request(selected,'stubby'))).results.stubby;
+assert(both.ok && both.warning_count === 2 && index(both.warning,'Backup skipped: previous configuration failed validation.') === 0 &&
+	index(both.warning,'Stubby is not installed') > 0 && !io.stat(stub+'.auto-backup'));
 for (let version in [1,3,'2']) {
 	const req = {content:io.stringify({format:full.format,version,items:{tweaker:{content:settings}}}),items:'tweaker'};
 	assert(!bundle.preflight(req).ready);
@@ -183,6 +191,7 @@ io.exclusive('/etc/init.d/stubby','fixture',0755);
 assert(review(request({...selected,stubby:{content:replace(stubby,'@53','@54')}})).v.checks.podkop.warning);
 selected.podkop.content = replace(raw,'live','next');
 selected['singbox-uci'].content = replace(service,'live','next');
+io.publish(stub,'',stubby);
 const complete = review(request(selected));
 assert(complete.v.services.singbox === 'podkop' && complete.v.conflicts === 1 && complete.v.checks.subs.warning);
 const publish = io.publish;
@@ -191,7 +200,16 @@ io.publish = (path,bytes,prior,mode) => {
 	return publish(path,bytes,prior,mode);
 };
 calls = [];
-restore({...complete,replace:'1'});
+svc.restart = key => {
+	assert(!io.stat('/var/lock/podkop-fragment.lock') || key === 'singbox');
+	push(calls,key);
+	const name = key === 'podkop' ? 'sing-box' : key;
+	return svc.evidence(svc.identify({[name]:{}},name),{success:true,code:0});
+};
+const firstBoot = restore({...complete,replace:'1'});
+assert(firstBoot.restarts.stubby.previous_identity_known && firstBoot.restarts.stubby.previous_running === false);
+assert(firstBoot.results.stubby.ok && !firstBoot.results.stubby.warning && !firstBoot.results.stubby.warning_count &&
+	io.read(stub,4096) === stubby && !io.stat(stub+'.auto-backup'));
 assert(join(',',writes) === join(',',[app,stub,pod,bind.path,app,sing,'/tmp/next.json']),io.stringify(writes));
 assert(join(',',calls) === 'schedule,stubby,observed,podkop',io.stringify(calls));
 assert(io.read(app+'.bundle-backup',4096) === before && io.read('/tmp/live.json',512) === initial);
@@ -205,6 +223,13 @@ assert(partial.partial && partial.results.subs.applied && partial.results.subs.s
 const deferred = bundle.finish({stubby:{service:'stubby',ok:true,applied:true},podkop:{service:'podkop',ok:true,applied:true}},
 	key => { assert(key === 'stubby'); return {success:false,command_exit_code:1}; },true);
 assert(deferred.partial && deferred.results.podkop.restart_required && index(deferred.restarts.podkop.error,'deferred') >= 0);
+const unknown = bundle.finish({stubby:{service:'stubby',ok:true,applied:true},podkop:{service:'podkop',ok:true,applied:true}},
+	key => {
+		assert(key === 'stubby');
+		return svc.evidence(svc.identify({stubby:{instances:null}},'stubby'),{success:true,code:0});
+	},true);
+assert(!unknown.restarts.stubby.previous_identity_known && unknown.results.podkop.restart_required &&
+	index(unknown.restarts.podkop.error,'Stubby startup not confirmed') >= 0);
 
 // An intervening external edit cannot produce a mixed export.
 const readFile = io.read;

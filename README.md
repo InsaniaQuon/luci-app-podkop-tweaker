@@ -44,7 +44,7 @@ The installer checks for the original generator and init script from Podkop **0.
 Run as root in **Services → Terminal** or over SSH:
 
 ```sh
-(umask 077; trap '' HUP; d=$(mktemp -d /tmp/pt-launch.XXXXXX) || exit 1; trap 'rm -f "$d/upgrade.uc"; rmdir "$d"' EXIT; curl --disable -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 32768 -o "$d/upgrade.uc" https://raw.githubusercontent.com/InsaniaQuon/luci-app-podkop-tweaker/v5.3.1/tools/upgrade.uc && echo "1996a55ecd54b8a1c3899bba256876d09c6f1ab499be726a538d1229a93e2b37  $d/upgrade.uc" | sha256sum -c - && ucode "$d/upgrade.uc")
+(umask 077; trap '' HUP; d=$(mktemp -d /tmp/pt-launch.XXXXXX) || exit 1; trap 'rm -f "$d/upgrade.uc"; rmdir "$d"' EXIT; curl --disable -fsSL --proto '=https' --proto-redir '=https' --max-time 30 --max-filesize 32768 -o "$d/upgrade.uc" https://raw.githubusercontent.com/InsaniaQuon/luci-app-podkop-tweaker/v5.3.2/tools/upgrade.uc && echo "1996a55ecd54b8a1c3899bba256876d09c6f1ab499be726a538d1229a93e2b37  $d/upgrade.uc" | sha256sum -c - && ucode "$d/upgrade.uc")
 ```
 
 Look for `"verified": true`, then open **Services → Podkop Tweaker**.

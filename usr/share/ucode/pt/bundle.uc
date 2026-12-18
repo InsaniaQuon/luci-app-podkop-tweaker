@@ -106,7 +106,7 @@ function publish(pkg, raw, prior, keepBackup) {
 	assert(io.read(path,config.UCI_MAX,true) === prior,'Configuration changed after review');
 	let warning;
 	if (!keepBackup && prior != null) {
-		try { config.parse(prior); } catch (e) { warning = 'Previous backup retained: invalid current configuration'; }
+		try { config.parse(prior); } catch (e) { warning = config.backupWarning(prior,path+'.bundle-backup'); }
 		if (!warning) backup(path,prior);
 	}
 	config.settled(pkg);
@@ -177,8 +177,10 @@ function write(ctx) {
 		delete r.success;
 		delete r.settings;
 		r.service = view.services[n] ?? null;
-		if (view.checks[n].warning)
+		if (view.checks[n].warning) {
+			r.warning_count = view.checks[n].warning_count + (r.warning ? 1 : 0);
 			r.warning = (r.warning ? r.warning + ' ' : '') + view.checks[n].warning;
+		}
 	}
 	if (results.subs?.ok) {
 		try {

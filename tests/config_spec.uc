@@ -21,11 +21,45 @@ assert(c.write(spec, null, { restore: true, restart: false }).applied);
 assert(io.read(spec.path, 1024) === a);
 reject(() => c.write(spec, b, { restart: false, recheck: () => io.publish(spec.path, 'external', a) }));
 assert(io.read(spec.path, 1024) == 'external');
-assert(c.write(spec, b, { restart: false }).warning);
+const invalid = 'Backup skipped: previous configuration failed validation.';
+assert(c.write(spec, b, { restart: false }).warning === invalid + ' Existing backup left unchanged.');
 assert(io.read(spec.backup, 1024) === a);
+const stub = c.describe('stubby');
+const stubby = "config stubby 'global'\n";
+io.exclusive(stub.path,'');
+for (let old in ['', ' \t\n', 'invalid']) {
+	io.publish(stub.path,old,io.read(stub.path,1024));
+	const saved = c.write(stub,stubby,{restart:false});
+	assert(saved.applied && saved.warning === (length(trim(old)) ? invalid : null) && !io.stat(stub.backup));
+}
+const next = replace(stubby,'global','other');
+assert(c.write(stub,next,{restart:false}).applied && io.read(stub.backup,1024) === stubby);
+io.publish(stub.path,'',next);
+const first = c.write(stub,next,{restart:false});
+assert(first.applied && !first.warning && io.read(stub.backup,1024) === stubby);
+io.publish(stub.path,'invalid',next);
+assert(c.write(stub,stubby,{restart:false}).warning === invalid + ' Existing backup left unchanged.');
+assert(io.read(stub.backup,1024) === stubby);
 const running = { running: true, pid: 1 };
 assert(s.identify({ a: { instances: { one: running, two: running } } }, 'a').error);
 assert(s.identify({}, 'a').running === false && s.identify(null, 'a').error);
+for (let entry in [{}, {autostart:false}, {data:{fixture:1}}, {autostart:false,data:{}},
+	{instances:{}}, {instances:{main:{running:false,exit_code:0}}}]) {
+	const state = s.identify({stubby:entry},'stubby');
+	assert(state.running === false && !state.error);
+	const ack = s.evidence(state,{success:true,code:0});
+	assert(ack.previous_identity_known && ack.previous_running === false);
+	assert(!s.changed(ack,state) && !s.changed(ack,{running:true}) && s.changed(ack,{running:true,instance:'11:7'}));
+}
+for (let reply in [false, [], {other:{}}, {stubby:{},other:{}}])
+	assert(s.identify(reply,'stubby').error);
+for (let entry in [null, [], 0, 'bad', {running:false}, {data:[]}, {autostart:0}, {instance:{}},
+	{instances:null}, {instances:[]}, {instances:0}, {instances:{main:null}}, {instances:{main:{running:0}}},
+	{instances:{main:{running:false,pid:1}}}, {instances:{main:{running:true,pid:0}}},
+	{instances:{main:{running:true,pid:'1'}}}, {instances:{main:{running:true}}}]) {
+	const state = s.identify({stubby:entry},'stubby');
+	assert(state.error && !exists(state,'running') && !s.evidence(state,{success:true,code:0}).previous_identity_known);
+}
 const before = s.evidence({ running: true, instance: '7:1' }, { success: true, code: 0 });
 assert(!s.changed(before, { running: true, instance: '7:1' }));
 assert(s.changed(before, { running: true, instance: '7:2' }));

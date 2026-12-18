@@ -1,13 +1,14 @@
 'use strict';
 const io = require('pt.io'), bus = require('ubus');
-let running = false, started = 10, unavailable = false;
+let running = false, started = 10, unavailable = false, failedQuery = false;
 const queries = [];
 bus.connect = () => ({
 	call:(object,method,p) => {
 		push(queries,`${object}.${method}:${p.name}`);
 		if (unavailable) return null;
-		return running ? { [p.name]:{instances:{main:{running:true,pid:42}}} } : {};
+		return running ? { [p.name]:{instances:{main:{running:true,pid:42}}} } : { [p.name]:{} };
 	},
+	error:() => failedQuery ? 'Timeout' : null,
 	disconnect:() => {}
 });
 io.identity = pid => `${pid}:${started}`;
@@ -59,6 +60,9 @@ for (let key, file in files) {
 		return {success:true,code:0};
 	};
 	running = false;
+	failedQuery = true;
+	assert(status().error && !exists(status(),'running'));
+	failedQuery = false;
 	assert(toggle('restart').details === 'Invalid service action');
 	const start = toggle('start');
 	assert(start.success && start.applied && start.requested === 'start' && start.command_accepted);

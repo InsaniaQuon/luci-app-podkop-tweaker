@@ -100,6 +100,7 @@ function plan(p, data) {
 	for (let n in chosen) checks[n] = { ok:true };
 	function warn(n, text) {
 		const row = checks[n];
+		row.warning_count = (row.warning_count ?? 0) + 1;
 		row.warning = row.warning ? row.warning + ' ' + text : text;
 	}
 	function check(n, fn) {
