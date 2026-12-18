@@ -52,6 +52,10 @@ class Element {
         return child;
     }
     appendChild(child) { return this.insertBefore(child,null); }
+    replaceChildren(...nodes) {
+        this.textContent = '';
+        for (const node of nodes) this.appendChild(node);
+    }
     removeChild(child) {
         assert.equal(child.parentNode,this);
         this.children.splice(this.children.indexOf(child),1);
@@ -160,7 +164,8 @@ export async function mount(tab, opts={}) {
     const info = { version:'5.2.0', revision:2, showArgon:true, ...opts.info };
     const document = new Element('document'), window = new Element('window'), media = new Element('media');
     const requests = [], posts = [], images = [], downloads = [], redirects = [], store = new Map();
-    const location = { href:`http://router.test/${tab}`, replace:url => redirects.push(url), reload:() => redirects.push('reload') };
+    const location = Object.assign(new URL(`http://router.test/${tab}`),
+        { replace:url => redirects.push(url), reload:() => redirects.push('reload') });
     const time = clock(), token = 'synthetic+token&1', base = '/admin/services/podkop-tweaker';
     const sessionStorage = { getItem:k => store.get(k), setItem:(k,v) => store.set(k,v) };
     class MutationObserver {

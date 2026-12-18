@@ -1,42 +1,14 @@
 'use strict';
-import request from 'luci.http';
-const transport = require('pt.transport'), api = require('pt.api'), io = require('pt.io');
+const api = require('pt.api'), io = require('pt.io');
 const check = loadfile('tests/checks.uc')();
-const form = 'application/x-www-form-urlencoded', multi = 'multipart/form-data; boundary=fixture';
-const read = ['read'], access = ['read','write'];
-let calls = 0, chunks = 0;
+const http = loadfile('tests/http.uc')(), send = http.send, read = http.read, multi = http.multi;
+const part = http.part, token = http.token, end = http.end;
 
-// Exercise the LuCI parser and real route descriptors, replacing only the final
-// writer. A rejection must not hand even a partial file to an operation.
-function send(action, opt) {
-	const body = opt.body ?? '', methods = { ...api };
-	let offset = 0, output = '';
-	chunks = 0;
-	if (opt.run && methods[action]) methods[action] = { ...methods[action], run: p => { calls++; return opt.run(p); } };
-	const http = request({
-		REQUEST_METHOD:opt.verb ?? 'POST', QUERY_STRING:opt.query ?? '',
-		CONTENT_TYPE:opt.mime ?? form, CONTENT_LENGTH:opt.size ?? length(body)
-	}, () => {
-		if (offset >= length(body)) return null;
-		chunks++;
-		const data = substr(body,offset,opt.chunk ?? 8179);
-		offset += length(data);
-		return data;
-	}, s => { output += s; });
-	const ctx = { authsession:opt.session ?? 'fixture', authtoken:'test+token',
-		authacl:{ 'access-group':{ 'luci-app-podkop-tweaker-v5':opt.acl ?? access } } };
-	transport.handle(http,ctx,methods,opt.args ?? [action]);
-	http.close();
-	const end = index(output,'\r\n\r\n'), headers = lc(substr(output,0,end));
-	assert(end > 0 && index(headers,'cache-control: no-store') >= 0);
-	const raw = substr(output,end+4);
-	return { headers, raw, data:index(headers,'application/json') >= 0 ? json(raw) : null };
-}
 function denied(code, name, opt) {
-	const before = calls;
 	const response = send(name,{ run:() => ({success:true}), ...opt });
-	assert(response.data?.status === code && response.data.error && calls === before, `Expected ${code}: ${name}`);
+	assert(response.data?.status === code && response.data.error && !response.calls, `Expected ${code}: ${name}`);
 	assert(index(response.headers,`status: ${code} `) >= 0 && index(response.headers,'content-disposition:') < 0);
+	return response;
 }
 
 const encoded = 'token=test%2Btoken&action=enable', toggle = 'podkop_autostart_toggle';
@@ -52,8 +24,7 @@ assert(busy.data.activity.operation === 'check_updates' && busy.data.activity.mo
 assert(jobs.work('releases',key,{check_updates:{lane:'releases',timeout:210,run:() => ({success:true})}}).result.success);
 for (let name, route in api) {
 	if (!route.post) continue;
-	denied(403,name,{ acl:read,body:encoded });
-	assert(!chunks);
+	assert(!denied(403,name,{ acl:read,body:encoded }).chunks);
 	denied(405,name,{ verb:'GET' });
 }
 denied(403,toggle,{ acl:['write'],body:encoded });
@@ -64,25 +35,19 @@ denied(405,'app_version',{ body:encoded });
 denied(400,toggle,{ body:encoded,query:'action=disable' });
 denied(400,toggle,{ body:encoded,size:length(encoded)+1 });
 denied(415,toggle,{ body:encoded,mime:'text/plain' });
-denied(413,toggle,{ body:encoded,size:102401 });
-assert(!chunks);
+assert(!denied(413,toggle,{ body:encoded,size:102401 }).chunks);
 for (let body in ['action=enable','token=invalid',encoded+'&token=other'])
 	denied(403,toggle,{body});
 denied(400,toggle,{body:encoded+'&action=disable'});
 const posted = send(toggle,{ body:encoded,run:p => p });
-assert(calls === 1 && posted.data.action === 'enable' && !exists(posted.data,'token'));
+assert(posted.calls === 1 && posted.data.action === 'enable' && !exists(posted.data,'token'));
 const failure = send(toggle,{ body:encoded,run:() => die('synthetic write error') });
 assert(failure.data.status === 500 && failure.data.unknown && failure.data.details === 'synthetic write error');
 
-function part(name, value, file) {
-	return `--fixture\r\nContent-Disposition: form-data; name="${name}"` +
-		(file ? '; filename="synthetic.bin"' : '') + '\r\n\r\n' + value + '\r\n';
-}
-const token = part('token','test+token'), end = '--fixture--\r\n', file = part('archive','abc',true);
+const file = part('archive','abc',true);
 const upload = 'upload_update';
 denied(415,upload,{body:encoded});
-denied(413,upload,{body:file,mime:multi,size:2097152+8193});
-assert(!chunks);
+assert(!denied(413,upload,{body:file,mime:multi,size:2097152+8193}).chunks);
 for (let raw in [part('content_file','abc',true),file+file,part('archive','abc'),part('archive','',true),
 	file+part('other','extra',true)]) denied(400,upload,{mime:multi,body:token+raw+end,chunk:7});
 denied(403,upload,{mime:multi,body:file+end});
@@ -91,11 +56,24 @@ for (let name, limit in {save_config:1048576,save_stubby_config:1048576,save_sin
 	const field = name == upload ? 'archive' : 'content_file';
 	const sample = '\x00\xff\r\n' + check.bytes(limit-4);
 	const body = part(field,sample,true) + token + end;
-	const before = calls;
 	const ok = send(name,{mime:multi,body,run:p => ({exact:p.content === sample && length(p) == 1})});
-	assert(ok.data?.exact && calls == before + 1,name);
+	assert(ok.data?.exact && ok.calls === 1,name);
 	denied(413,name,{mime:multi,body:token+part(field,sample+'x',true)+end});
 }
+for (let action, field in {inspect_archive:'archive',inspect_bundle:'content_file'}) {
+	const raw = 'test\r\n\x00\xff\n', body = token + part(field,raw,true) + end;
+	const digest = send(action,{mime:multi,body,chunk:5}).data;
+	assert(digest.size === length(raw) && digest.sha256 === io.sha256(raw));
+}
+// A rejected Local preview must leave the preceding staged bytes intact.
+// The rejected upload's digest cannot subsequently authorize those bytes.
+const staged = '/tmp/pt-v5/upload.gz';
+io.exclusive(staged,'earlier preview');
+const bad = send(upload,{mime:multi,body:token+file+end}).data;
+assert(bad.signature_verified === false && bad.digest === io.sha256('abc') && bad.error === 'Cannot verify archive');
+const stale = http.job('apply_update','web',io.randomID(),`digest=${bad.digest}&reinstall=1`);
+assert(stale.error === 'Cannot validate update' && stale.details === 'Archive changed; repeat preview');
+assert(io.read(staged,64) === 'earlier preview' && !io.stat('/tmp/pt-v5/restart.json'));
 
 const path = '/etc/config/podkop';
 denied(404,'download_backup',{verb:'GET',run:null});

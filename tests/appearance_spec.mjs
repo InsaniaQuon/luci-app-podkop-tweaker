@@ -75,4 +75,62 @@ const typography = post('argon_typography_save');
 assert.equal(typography.form.get('font_size'),'18');
 typography.reply({error:'CSS unavailable',applied:true,details:'fixture'});
 assert(el('argon-save').disabled && !el('argon-retry').disabled);
-console.log('PASS: live scheme precedence, typed settings, independent previews, resets and failed writes');
+
+for (const action of ['reset','reinject']) {
+    let consent = false;
+    const {el,get,post,posts,document,PT} = await mount('argon',{confirm:()=>consent});
+    const button = el('argon-'+action), root = document.documentElement;
+    const operation = action === 'reset' ? 'argon_typography_reset' : 'argon_reinject';
+    const status = el('argon-status'), css = el('argon-css-status');
+    const current = {settings:{font_size:'16'},stale:true};
+    get('tweaker_appearance').reply({settings});
+    get('argon_typography').reply(current);
+    el('mono-size').value = '17';
+    el('mono-size').emit('input');
+    assert.notEqual(button.style.display,'none');
+    if (action === 'reset') {
+        button.click();
+        assert.deepEqual(posts,[]);
+        consent = true;
+    }
+    button.click();
+    assert(el('argon-save').disabled && el('argon-reset').disabled && el('argon-reinject').disabled);
+    assert(!el('appearance-save').disabled);
+    const interrupted = post(operation);
+    interrupted.ontimeout();
+    interrupted.reply({success:true,stale:false});
+    assert.match(status.textContent,/Retry the settings read/);
+    assert.match(css.textContent,/unknown/);
+    button.click();
+    assert.deepEqual(posts,[operation]);
+    el('argon-retry').click();
+    get('argon_typography').reply(current);
+    el('font-size').value = '19';
+    el('font-size').emit('input');
+    button.click();
+    const retry = post(operation);
+    assert.deepEqual([...retry.form.keys()],['token']);
+    retry.reply({success:true,stale:true});
+    if (action === 'reset') {
+        assert.match(status.textContent,/Typography reset/);
+        assert.equal(root.getAttribute('data-pt-preview'),'false');
+        assert.equal(root.style.fontSize,'');
+        assert(button.disabled && !el('argon-retry').disabled);
+        el('argon-retry').click();
+        get('argon_typography').reply({settings:{font_family:'',font_size:'16'},stale:true});
+        assert.equal(el('font-family').value,'');
+        assert(!button.disabled);
+    } else {
+        assert.match(status.textContent,/not confirmed/);
+        assert.equal(status.style.color,PT.color('warning'));
+        assert.equal(button.style.display,'inline-block');
+        button.click();
+        post(operation).reply({success:true,stale:false});
+        assert.equal(button.style.display,'none');
+        assert.equal(css.textContent,'CSS installed');
+        assert.equal(root.style.fontSize,'19px');
+    }
+    assert.equal(root.style['--ps-mono-size'],'17px');
+    assert.deepEqual(posts,Array(action === 'reset' ? 2 : 3).fill(operation));
+}
+console.log('PASS: live scheme precedence, typed settings, independent previews, resets, reinjection and failed writes');

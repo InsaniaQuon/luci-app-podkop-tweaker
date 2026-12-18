@@ -19,12 +19,17 @@ import { mount } from './view.mjs';
     assert.deepEqual(posts,['check_updates'],'a previous offer cannot install an obsolete downgrade');
 }
 
-for (const downgrade of [false, true]) {
+for (const [current, target, downgrade] of [
+    ['5.3.0', '5.3.1', false],
+    ['5.9.9', '5.10.0', false],
+    ['5.9.9', '5.2.0', true]
+]) {
     let confirmed = false;
-    const { get, post, el, requests, redirects, PT, posts } = await mount('system-info',{confirm:() => confirmed});
-    const target = downgrade ? '5.2.0' : '5.10.0';
+    const { get, post, el, requests, redirects, PT, posts } = await mount('system-info',{
+        info: {version:current}, confirm:() => confirmed
+    });
     const offer = {
-        tweaker_version: '5.9.9', tweaker_latest: target,
+        tweaker_version: current, tweaker_latest: target,
         tweaker_download_url: `https://github.com/InsaniaQuon/luci-app-podkop-tweaker/releases/download/v${target}/luci-app-podkop-tweaker-v${target}.tar.gz`,
         tweaker_sha256: 'ab'.repeat(32)
     };

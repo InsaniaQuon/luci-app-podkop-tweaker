@@ -69,4 +69,62 @@ const seen = diag.observation(start.id);
 assert(seen.complete && length(seen.resolvers) === 1 && seen.resolvers[0].asn === 'test value' && length(seen.resolvers[0].country) === 200);
 response = 'invalid';
 check.reject(() => diag.observation(start.id));
-print('PASS: active path, mixed policy, DNS execution, stale contexts, bounded provider and separate control IPs\n');
+
+// Exercise the registered operations, including their HTTP job results. Stub
+// only service state and the command boundary; no external provider is used.
+const http = loadfile('tests/http.uc')(), run = name => http.job(name,'diagnostics');
+io.exclusive('/etc/config/stubby',"config stubby 'global'\n list listen_address '127.0.0.53@5453'\n" +
+	"config resolver 'one'\n option address '192.0.2.1'\n option tls_auth_name 'dot.test'\n option tls_port '8853'\n" +
+	"config resolver 'two'\n option address '2001:db8::2'\n");
+service.status = key => { assert(key in ['stubby','singbox']); return {running:true}; };
+const chain = http.get('stubby_chain_info').data;
+assert(chain.stubby_running && chain.stubby_listen === '127.0.0.53@5453' && chain.podkop_dns === '127.0.0.53');
+assert(chain.resolvers[0].tls_port === '8853' && chain.resolvers[1].tls_port === '853');
+const probes = [], replies = [answer,{success:true,code:0,output:'status: SERVFAIL'},
+	{code:124,details:'timed out'},{unknown:true,details:'interrupted'}];
+io.exec = (args,seconds,cap) => {
+	assert(args[0] === 'dig' && seconds === 4 && cap === 8192);
+	assert(args[5] === 'google.com' && args[6] === 'A' && '+tries=1' in args);
+	push(probes,join(' ',slice(args,2,5)));
+	return shift(replies);
+};
+const dns = run('diag_dns').results;
+assert(join(',',probes) === '@192.0.2.1 -p 53,@2001:db8::2 -p 53,@127.0.0.53 -p 5453,@127.0.0.1 -p 53');
+assert(join(',',map(dns,r => r.source)) === 'dot.test,2001:db8::2,Via Stubby,Via dnsmasq');
+assert(join(',',map(dns,r => r.outcome)) === 'ok,dns_fail,timeout,unknown');
+assert(dns[0].ip === '192.0.2.5' && dns[0].status === 'OK' && dns[1].status === 'FAIL' && dns[1].execution.exit_code === 0);
+assert(dns[2].execution.timed_out && !dns[3].execution.known && !dns[3].ip);
+
+let proxy = true, external = '2001:db8::7\n', web = '204 0.125';
+const routes = [];
+io.exec = (args,seconds,cap) => {
+	assert(seconds === 12);
+	if (args[0] === '/usr/bin/curl') {
+		assert(!proxy && cap === 128 && args[index(args,'--')+1] === 'https://api.ipify.org');
+		assert(args[index(args,'--proto-redir')+1] === '=https' && !('--proxy' in args));
+		push(routes,'ip');
+		return external == null ? {code:28} : {success:true,output:external};
+	}
+	assert(args[0] === 'curl' && cap === 4096 && args[length(args)-1] === 'https://www.google.com');
+	assert(args[index(args,'--noproxy')+1] === (proxy ? '' : '*'));
+	if (proxy) assert(args[index(args,'--proxy')+1] === 'http://127.0.0.1:9000');
+	else assert(!('--proxy' in args));
+	push(routes,proxy ? 'mixed' : 'direct');
+	return web == null ? {code:28} : {success:true,output:web};
+};
+const via = run('diag_proxy').results[0];
+assert(via.source === 'sing-box mixed (:9000)' && via.status === 'OK' && via.http_code === 204 && via.time_ms === 125);
+web = '503 1.500';
+assert(run('diag_proxy').results[0].status === 'FAIL');
+proxy = false;
+const direct = run('diag_e2e');
+assert(direct.status === 'FAIL' && direct.http_code === 503 && direct.time_ms === 1500 && direct.external_ip === trim(external));
+external = 'not an IP';
+web = '302 0.250';
+const invalid = run('diag_e2e');
+assert(invalid.status === 'OK' && invalid.external_ip === 'unknown');
+external = web = null;
+const outage = run('diag_e2e');
+assert(outage.status === 'FAIL' && outage.http_code === 0 && outage.external_ip === 'unknown');
+assert(join(',',routes) === 'mixed,mixed,ip,direct,ip,direct,ip,direct');
+print('PASS: DNS chain and rounds, stale contexts, provider limits, mixed proxy and direct end-to-end jobs\n');
