@@ -27,13 +27,14 @@ function view() {
 			if (type(owner) == 'int') {
 				const s = row.slots[owner];
 				item.subscription = { subscription_url: s.subscription_url, proxy_name: s.proxy_name,
-					last_updated: s.last_updated, binding_id: s.binding_id };
+					last_updated: s.last_updated, binding_id: s.binding_id, paused: !!s.paused };
 			}
 			push(slots, item);
 		}
 		for (let i, slot in row.slots)
 			if (slot?.subscription_url && row.resolved.positions[i] == null)
-				push(unresolved, { index: i, name: slot.proxy_name || '', url: slot.subscription_url, binding: slot.binding_id || '' });
+				push(unresolved, { index: i, name: slot.proxy_name || '', url: slot.subscription_url,
+					binding: slot.binding_id || '', paused: !!slot.paused });
 		push(sections, { name, proxy_config_type: row.kind, slots, slot_count: length(slots), unresolved });
 	}
 	return { sections, section_count: length(sections) };
@@ -62,18 +63,21 @@ function context(snap, p) {
 	return { row, pos, store, link: row.links[pos] };
 }
 
-function plan(rows, target) {
+function plan(rows, target, result) {
 	const jobs = [];
+	let paused = 0;
 	for (let name, row in rows) {
 		for (let i, slot in row.slots) {
 			if (!slot?.subscription_url) continue;
 			const pos = row.resolved.positions[i], link = row.links[pos];
 			if (target && (target.section !== name || !link || target.previous_link !== link || !same(slot, target))) continue;
-			push(jobs, { section: name, kind: row.kind, previous_link: link, previous_url: slot.subscription_url,
+			if (slot.paused) { paused++; continue; }
+			push(jobs, { section: name, store: i, kind: row.kind, previous_link: link, previous_url: slot.subscription_url,
 				previous_binding: slot.binding_id, previous_name: slot.proxy_name });
 		}
 	}
-	assert(!target || length(jobs) == 1, 'Subscription changed; refresh');
+	assert(!target || length(jobs) + paused == 1, 'Subscription changed; refresh');
+	if (result) result.paused = paused;
 	return jobs;
 }
 
@@ -140,17 +144,23 @@ function reconcile(snap, jobs, result, rules) {
 	const changes = [], state = snap.stored.state;
 	for (let i, job in jobs) {
 		const detail = { section: job.section, proxy: job.previous_name || 'Proxy' };
-		push(result.outcomes, detail);
 		let live;
 		try {
+			// Pause can arrive during a grouped fetch, including a failed one.
+			// A stored index alone never identifies the live connection.
+			const saved = !job.attach && snap.rows[job.section]?.slots[job.store];
+			if (saved?.paused && same(saved, job)) { result.paused++; continue; }
 			if (job.previous_link) live = context(snap, job);
+			if (live?.row.slots[live.store]?.paused) { result.paused++; continue; }
 			if (live && job.kind && job.kind !== live.row.kind) die('Proxy type changed');
 		} catch (e) {
+			push(result.outcomes, detail);
 			detail.status = 'skipped';
 			detail.error = 'Association or link changed during download';
 			result.skipped++;
 			continue;
 		}
+		push(result.outcomes, detail);
 		try {
 			assert(!job.error && live && job.next, job.error || 'Unresolved proxy');
 			const row = live.row, pos = live.pos, next = job.next.link, key = bind.key(next);
@@ -206,7 +216,7 @@ function locked(fn) {
 
 function run(mode, p) {
 	const result = { mode, timestamp: journal.stamp(), operation_id: io.randomID(), outcomes: [],
-		updated: 0, unchanged: 0, failed: 0, skipped: 0, applied: false };
+		updated: 0, unchanged: 0, failed: 0, skipped: 0, paused: 0, applied: false };
 	let restart = false;
 	try {
 		let jobs;
@@ -214,10 +224,10 @@ function run(mode, p) {
 			assert(net.valid(p.subscription_url));
 			jobs = [{ ...p, attach: true, url: p.subscription_url, next: bind.proxy(p.link) }];
 		} else {
-			jobs = locked(() => plan(snapshot().rows, p));
+			jobs = locked(() => plan(snapshot().rows, p, result));
 			download(jobs, fetch);
 		}
-		locked(() => {
+		if (length(jobs)) locked(() => {
 			const snap = snapshot();
 			const changes = reconcile(snap, jobs, result, policy());
 			if (!result.updated && !result.unchanged) return;
@@ -252,6 +262,12 @@ function run(mode, p) {
 			}
 		}
 	}
+	if (result.paused && !length(result.outcomes) && !result.error) {
+		// Cron and WAN may keep firing while every connection is paused.
+		// Leave the journal and the last actual automatic run untouched.
+		if (p) return { ...result, success: false, error: 'Updates paused. Resume this subscription first.' };
+		return { ...result, success: true, service: 'not_required' };
+	}
 	journal.finish(result, restart ? () => io.locked('podkop', () => svc.restart('podkop')) : null);
 	if (p) {
 		result.unchanged = result.unchanged == 1;
@@ -260,30 +276,38 @@ function run(mode, p) {
 	return result;
 }
 
-function detach(p) {
+function editRecord(p, remove) {
 	return locked(() => {
 		const snap = snapshot(), row = assert(snap.rows[p.section]);
-		let store;
+		let store, live;
 		if (p.unresolved == '1') {
 			assert(match(p.index, /^(0|[1-9][0-9]{0,2})$/));
 			store = int(p.index);
 			assert(row.resolved.positions[store] == null && row.slots[store] && same(row.slots[store], p));
 		} else {
-			const live = context(snap, p);
+			live = context(snap, p);
 			store = live.store;
-			if (store == null) return { success: true };
-			protect(snap.stored.state, row, live.pos, row.slots[store], policy(), io.randomID() + '-0');
 		}
-		row.slots[store] = null;
+		const slot = row.slots[store];
+		if (remove) {
+			if (store == null) return { success: true };
+			if (live) protect(snap.stored.state, row, live.pos, slot, policy(), io.randomID() + '-0');
+			row.slots[store] = null;
+		} else {
+			assert(slot?.subscription_url && (p.paused === '1' || p.paused === '0'), 'Invalid pause request');
+			if (p.paused === '1') slot.paused = true;
+			else delete slot.paused;
+		}
 		assert(io.read('/etc/config/podkop', bind.cap) === snap.disk.raw);
 		bind.save(snap.stored);
-		return { success: true };
+		return remove ? { success: true } : { success: true, paused: !!slot.paused };
 	});
 }
 
 function routes(api) {
 	api.subscription_state = { run: view };
-	api.subscription_detach = { post: true, run: detach };
+	api.subscription_detach = { post: true, run: p => editRecord(p, true) };
+	api.subscription_pause = { post: true, run: p => editRecord(p, false) };
 	api.subscription_fetch = { post: true, run: p => {
 		const result = fetch(p.url, 15);
 		return { ...result, success: !result.error };

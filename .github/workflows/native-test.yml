@@ -2,11 +2,6 @@ name: Native tests
 
 on:
   workflow_call:
-    inputs:
-      source:
-        description: Native branch for a manual run from the frozen bridge
-        type: string
-        default: ''
     outputs:
       artifact_id:
         description: ID of the artifact checked by the round-trip job
@@ -29,9 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
-          # A release always tests its triggering commit, including the 4.16.0 ancestor.
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source || github.sha }}
-          fetch-depth: 0
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -45,7 +38,7 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
-      - name: Check release, migration, native modules, views and offline signature
+      - name: Check release, installer, native modules, views and offline signature
         id: gate
         run: |
           tag="$GITHUB_REF_NAME"

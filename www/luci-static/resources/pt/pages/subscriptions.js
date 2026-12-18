@@ -7,6 +7,7 @@ const actions = {
     "fetch": "subscription_fetch",
     "attach": "subscription_attach",
     "detach": "subscription_detach",
+    "pause": "subscription_pause",
     "service_status": "service_status",
     "settings_read": "settings_read",
     "settings_save": "settings_save",
@@ -44,7 +45,7 @@ function markup(info, html) {
                 <div class="ps-auto-status" id="ps-auto-status" aria-live="polite">Loading auto-update status...</div>
 
                 <div class="ps-warning-box">
-                    <strong>Info:</strong> Use Attach subscription or Change to choose a proxy. Change also shows the full URL. Update requires a unique match in the feed. Detach keeps the current proxy link. Only a link change triggers a Podkop backup and restart.
+                    <strong>Info:</strong> Use Attach subscription or Change to choose a proxy. Change also shows the full URL. Update requires a unique match in the feed. Pause stops manual, scheduled and WAN updates for this connection until you click Resume. Other connections using the same feed stay active. Detach keeps the current proxy link. Only a link change triggers a Podkop backup and restart.
                 </div>
             </div>
         </div>
@@ -344,6 +345,11 @@ function mount(PT) {
     }
 
     function renderSections(data) {
+        // Release acknowledged changes only once a fresh inventory replaces
+        // the old buttons. Unknown writes stay blocked until a page reload.
+        Object.keys(busySlots).forEach(function(key) {
+            if (busySlots[key] === 'refresh') delete busySlots[key];
+        });
         if (data.sync_error) globalOutcome(String(data.sync_error), 'error');
         loadingEl.style.display = 'none';
         errorEl.style.display = 'none';
@@ -352,6 +358,7 @@ function mount(PT) {
         if (!data.sections || data.sections.length === 0) {
             contentEl.innerHTML = '<p>No proxy sections found in Podkop config.</p>';
             slotTargets = [];
+            slotBusy('', -1, false);
             return;
         }
 
@@ -386,10 +393,14 @@ function mount(PT) {
             if (data && Array.isArray(data.sections)) data.sections.forEach(function(sec) {
                 if (sec && sec.slot_count === 0 && empty(sec.slots)) sec.slots = [];
             });
+            function validRecord(record) {
+                return objectRecord(record) && (!hasField(record, 'paused') || typeof record.paused === 'boolean');
+            }
             var valid = data && !data.error && Array.isArray(data.sections) && data.sections.every(function(sec) {
-                return sec && typeof sec.name === 'string' && Array.isArray(sec.slots) && sec.slots.every(function(slot) {
+                return sec && typeof sec.name === 'string' && (!sec.unresolved || Array.isArray(sec.unresolved) && sec.unresolved.every(validRecord))
+                    && Array.isArray(sec.slots) && sec.slots.every(function(slot) {
                     return slot && typeof slot.index === 'number' && slot.index >= 0
-                        && (!slot.proxy || typeof slot.proxy === 'object') && (!slot.subscription || typeof slot.subscription === 'object');
+                        && (!slot.proxy || typeof slot.proxy === 'object') && (!slot.subscription || validRecord(slot.subscription));
                 });
             });
             cb(valid ? data : null, status, status === 200 && !valid);
@@ -431,10 +442,16 @@ function mount(PT) {
     function buildSectionHTML(sec, targets) {
         // Keep the exact association in this render's snapshot, out of the
         // markup. A live slot and an unresolved record can share an index.
-        function targetAttr(index, url, owner) {
+        function targetAttr(index, url, owner, paused) {
             var id = targets.length;
-            targets.push({ section: sec.name, index: index, url: url, owner: owner });
+            targets.push({ section: sec.name, index: index, url: url, owner: owner, paused: !!paused });
             return ' data-sub-slot="' + id + '"';
+        }
+
+        function pauseButton(target, paused, name) {
+            var action = paused ? 'Resume' : 'Pause';
+            return '<button type="button" class="btn cbi-button ps-sub-btn-pause" aria-label="' + action
+                + ' updates for ' + PT.escapeAttr(name) + '"' + target + '>' + action + '</button>';
         }
 
         var typeLabel = sec.proxy_config_type === 'url' ? 'Single URL'
@@ -457,12 +474,13 @@ function mount(PT) {
             var p = slot.proxy || {};
             var sub = slot.subscription;
             var url = sub && sub.subscription_url;
-            var target = targetAttr(slot.index, url, ownerFields(p.link, sub && sub.binding_id, url, sub && sub.proxy_name));
+            var target = targetAttr(slot.index, url, ownerFields(p.link, sub && sub.binding_id, url, sub && sub.proxy_name), sub && sub.paused);
 
             html += '<div class="ps-sub-slot">';
             html += '<div class="ps-sub-slot-info">';
             html += '<span class="ps-sub-slot-num">' + (i + 1) + '.</span> ';
             html += '<span class="ps-sub-slot-name">' + PT.escapeHtml(p.name || 'unknown') + '</span>';
+            if (url && sub.paused) html += '<span class="ps-sub-paused">Updates paused</span>';
             html += '<span class="ps-sub-slot-detail">' + PT.escapeHtml(p.server) + (p.port ? ':' + p.port : '') + ' &middot; ' + PT.escapeHtml(p.protocol) + ' &middot; ' + PT.escapeHtml(p.security) + '</span>';
             if (sub && sub.last_updated) {
                 html += '<span class="ps-sub-slot-updated">Updated: ' + PT.escapeHtml(sub.last_updated) + '</span>';
@@ -472,8 +490,9 @@ function mount(PT) {
             html += '<div class="ps-sub-slot-sub">';
             if (url) {
                 html += '<span class="ps-sub-linked">' + PT.escapeHtml(feedLabel(url)) + '</span>';
-                html += '<button class="btn cbi-button ps-sub-btn-update"' + target + '>Update</button>';
-                html += '<button class="btn cbi-button ps-sub-btn-change"' + target + '>Change</button>';
+                if (!sub.paused) html += '<button class="btn cbi-button ps-sub-btn-update"' + target + '>Update</button>';
+                html += pauseButton(target, sub.paused, p.name || sec.name);
+                if (!sub.paused) html += '<button class="btn cbi-button ps-sub-btn-change"' + target + '>Change</button>';
                 html += '<button class="btn cbi-button ps-sub-btn-detach"' + target + '>Detach</button>';
             } else {
                 html += '<span class="ps-sub-unlinked">Subscription: not set</span>';
@@ -486,8 +505,10 @@ function mount(PT) {
         unresolved.forEach(function(record) {
             var label = record.name && record.name !== record.url ? record.name : feedLabel(record.url);
             var target = targetAttr(Number(record.index), record.url, '&unresolved=1'
-                + ownerFields('', record.binding, record.url, record.name));
+                + ownerFields('', record.binding, record.url, record.name), record.paused);
             html += '<div class="ps-sub-slot ps-sub-unresolved"><span>Unresolved: ' + PT.escapeHtml(label) + '</span>'
+                + (record.paused ? '<span class="ps-sub-paused">Updates paused</span>' : '')
+                + pauseButton(target, record.paused, label)
                 + '<button type="button" class="btn cbi-button ps-sub-btn-detach" aria-label="Detach '
                 + PT.escapeAttr(label) + '"' + target + '>Detach</button></div>';
         });
@@ -503,7 +524,7 @@ function mount(PT) {
     // Keep one listener across inventory refreshes.
     contentEl.addEventListener('click', function(e) {
         var btn = e.target.closest ? e.target.closest('[data-sub-slot]') : null;
-        if (!btn || !contentEl.contains(btn)) return;
+        if (!btn || btn.disabled || !contentEl.contains(btn)) return;
         e.preventDefault();
         var target = slotTargets[btn.getAttribute('data-sub-slot')];
         if (!target) return;
@@ -512,6 +533,8 @@ function mount(PT) {
             openModal(target.section, target.index, target.url, target.owner);
         } else if (btn.classList.contains('ps-sub-btn-update')) {
             doUpdate(target.section, target.index, target.owner);
+        } else if (btn.classList.contains('ps-sub-btn-pause')) {
+            doPause(target);
         } else if (btn.classList.contains('ps-sub-btn-detach')) {
             doDetach(target.section, target.index, target.owner);
         }
@@ -665,6 +688,13 @@ function mount(PT) {
         }
 
         if (!unknown) slotBusy(section, index, false);
+        if (!unknown && data && data.paused === 1 && !applied && !data.failed && !data.skipped) {
+            if (modal && generation === modalGeneration) closeModal();
+            delete slotNotices[section + ':' + index];
+            globalOutcome('Updates paused. Resume this subscription first.', 'muted');
+            loadStateSilent();
+            return;
+        }
         var text = unknown ? (applied ? 'Changes saved, but finishing result unknown. ' : 'Result unknown. ') + 'Inspect refreshed sections/logs and reload before another change; no request was retried.' :
             applied ? 'Partially applied: changes were saved, but finishing failed.' : 'Change failed: ' + (data && data.error || error && error.message || 'Invalid response');
         if (data && data.restart_required === true) text += ' A service restart is still required; no process transition was confirmed.';
@@ -700,6 +730,27 @@ function mount(PT) {
         setSlotStatus(section, index, 'Updating...', '#2196f3');
         PT.postJson(PT.urls.attach, 'action=update&section=' + encodeURIComponent(section) + '&index=' + index + owner,
             function(resp, error, xhr) { finishAttachment(section, index, resp, error, xhr); }, 120000);
+    }
+
+    function doPause(target) {
+        if (!beginSlot(target.section, target.index)) return;
+        var key = target.section + ':' + target.index, paused = !target.paused;
+        delete slotNotices[key];
+        PT.postJson(PT.urls.pause, 'section=' + encodeURIComponent(target.section) + '&index=' + target.index
+            + '&paused=' + (paused ? '1' : '0') + target.owner, function(resp, error, xhr) {
+            var data = mutationPayload(resp, error);
+            var unknown = mutationUncertain(data, error, xhr) || !error && data.paused !== paused;
+            if (unknown) {
+                globalOutcome('Pause state unknown. Reload before another change.', 'warning', mutationDetails(data, error));
+            } else if (error || data.success !== true) {
+                slotBusy(target.section, target.index, false);
+                globalOutcome('Cannot change pause state.', 'error', mutationDetails(data, error));
+            } else {
+                busySlots[key] = 'refresh';
+                setGlobalStatus('', 'muted');
+            }
+            loadStateSilent();
+        });
     }
 
     function doDetach(section, index, owner) {
@@ -865,7 +916,7 @@ function mount(PT) {
     // === Update All Subs ===
     updateAllBtn.addEventListener('click', function() {
         if (allPending || Object.keys(busySlots).length > 0) return;
-        if (!confirm('Update all subscribed proxy slots from their subscription URLs?')) return;
+        if (!confirm('Update all active subscriptions? Paused connections will be skipped.')) return;
 
         allPending = true;
         slotBusy('', -1, false);
@@ -875,10 +926,13 @@ function mount(PT) {
             var data = mutationPayload(resp, error);
             var counters = data && ['updated', 'unchanged', 'failed'].every(function(key) {
                 return typeof data[key] === 'number' && isFinite(data[key]) && data[key] >= 0 && Math.floor(data[key]) === data[key];
-            }) && (data.skipped === undefined || typeof data.skipped === 'number' && isFinite(data.skipped) && data.skipped >= 0 && Math.floor(data.skipped) === data.skipped);
+            }) && ['skipped', 'paused'].every(function(key) {
+                return data[key] === undefined || Number.isSafeInteger(data[key]) && data[key] >= 0;
+            });
             var unknown = mutationUncertain(data, error, xhr) || !error && !counters;
             var countSummary = counters ? data.updated + ' updated, ' + data.unchanged + ' unchanged, ' + data.failed + ' failed'
-                + (data.skipped > 0 ? ', ' + data.skipped + ' skipped' : '') + '.' : '';
+                + (data.skipped > 0 ? ', ' + data.skipped + ' skipped' : '')
+                + (data.paused > 0 ? ', ' + data.paused + ' paused' : '') + '.' : '';
             var partial = data && (data.applied === true || counters && data.updated > 0);
             var refreshed = false;
             function refreshResult() {

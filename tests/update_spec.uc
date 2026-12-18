@@ -67,8 +67,8 @@ install.write(first.changes);
 install.check(root,install.installed(root));
 assert(io.read(path,1024) === custom && io.stat(path).mode === 0600);
 const old = 'usr/share/ucode/pt/obsolete.uc', code = 'www/luci-static/resources/pt/common.css';
-// An older installed generation lacks a signature. Its code hashes and
-// rollback ownership still apply when switching back to this payload.
+// Local ownership checks use the installed inventory independently of
+// the signature required for incoming archives.
 const future = io.decode(unsigned), raw = 'old\n';
 push(future.files,{path:old,kind:'code',size:length(raw),sha256:io.sha256(raw),mode:0644});
 for (let row in future.files) if (row.path == code) { row.size = length(raw); row.sha256 = io.sha256(raw); }
@@ -95,20 +95,22 @@ recovery.restore(empty);
 assert(!io.stat(index) && io.read(path,1024) === custom);
 assert(fs.symlink('/tmp',root+'/usr/share/ucode/pt/redirect'));
 reject(() => recovery.read(root+'/usr/share/ucode/pt/redirect/out'));
-// A competing legacy owner cannot be cleared by a partial switch.
-const id = io.randomID(), barrier = '/var/lock/podkop-tweaker-web-update.lock';
+// An interrupted switch must never clear another writer's barrier.
+const id = io.randomID(), barrier = '/var/lock/podkop-fragment.lock';
 io.directory(recovery.home);
-const ref = {id, attempt:io.randomID(),dir:recovery.home+'/'+id,slot:'bridge',phase:'preparing',hash:io.sha256('snap')};
+const ref = {id, attempt:io.randomID(),dir:recovery.home+'/'+id,slot:'update',phase:'preparing',hash:io.sha256('snap')};
 io.exclusive(recovery.active,io.stringify(ref));
 assert(fs.mkdir(barrier,0700));
 reject(() => recovery.block(ref));
 assert(recovery.pending().phase === 'preparing');
 reject(() => io.writer(() => true));
-assert(io.read('/var/lock/podkop-fragment.lock/pt-switch',64) === ref.attempt);
-recovery.release({ ...ref, attempt:io.randomID() });
-assert(io.read('/var/lock/podkop-fragment.lock/pt-switch',64) === ref.attempt);
 recovery.release(ref);
-assert(!io.stat('/var/lock/podkop-fragment.lock') && fs.rmdir(barrier));
+assert(io.stat(barrier)?.type === 'directory');
+io.exclusive(barrier+'/pt-switch',ref.attempt);
+recovery.release({ ...ref, attempt:io.randomID() });
+assert(io.read(barrier+'/pt-switch',64) === ref.attempt);
+recovery.release(ref);
+assert(!io.stat(barrier));
 assert(recovery.pending().phase === 'preparing');
 recovery.guard(false,io.randomID());
 assert(recovery.pending().attempt === ref.attempt);
@@ -132,7 +134,7 @@ const seed = '{"version":1,"settings":{}}', current = io.stringify({version:1,se
 	'.wrapper_aliases':{'main:old':'fa-1'},main:[null,{binding_id:'fa-1',binding_key:'vless://a@one.test:443'}]});
 io.exclusive(subs,'{"version":1}');
 const seeded = install.change(subs,install.file(seed,0600));
-const prior = recovery.snap('/tmp/seeded',[seeded,change],{version:'4.17.0'});
+const prior = recovery.snap('/tmp/seeded',[seeded,change],{version:'5.2.0'});
 install.write([seeded,change]);
 assert(!recovery.retainedState(prior));
 io.publish(subs,current,seed);

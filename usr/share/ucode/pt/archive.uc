@@ -12,7 +12,7 @@ const required = [defaults, ...executables, versionPath,
 	...map(['config','stubby','singbox','diagnostics','subscriptions','argon','import_export','system_info','update','about'],
 		page => `www/luci-static/resources/pt/pages/${page}.js`),
 	...map(['http','api','io','automation','worker','restart','web','generator','archive','update','install','recovery',
-		'guard','schema','bootstrap','legacy','migrate','channel'],
+		'guard','schema','bootstrap','channel'],
 		name => `usr/share/ucode/pt/${name}.uc`)];
 
 function allowed(path) {
@@ -88,12 +88,12 @@ function parse(tar) {
 	return { ...result, files };
 }
 
-function inflate(bytes,legacy) {
+function inflate(bytes) {
 	assert(type(bytes) == 'string' && length(bytes) >= 18 && length(bytes) <= limit &&
 		substr(bytes,0,4) === '\x1f\x8b\x08\x00', 'Invalid or oversized gzip payload');
 	let expected = 0;
 	for (let i=0; i<4; i++) expected = expected * 256 + ord(bytes,length(bytes)-1-i);
-	assert(expected > 0 && expected <= (legacy ? 5242880 : stream), 'Invalid gzip size');
+	assert(expected > 0 && expected <= stream, 'Invalid gzip size');
 	return io.temporary('/tmp',dir => {
 		const path = dir + '/archive.gz';
 		io.exclusive(path,bytes);
@@ -103,6 +103,12 @@ function inflate(bytes,legacy) {
 	});
 }
 
-function unpack(bytes) { return parse(inflate(bytes,false)); }
+// All incoming archives carry a signed manifest. Installed records and
+// recovery snapshots use their own ownership checks.
+function unpack(bytes) {
+	const next = parse(inflate(bytes));
+	require('pt.channel').verifyManifest(next);
+	return next;
+}
 
-return { allowed, version, manifest, parse, unpack, inflate, defaults, required, limit, expanded, metadata };
+return { allowed, version, manifest, parse, unpack, defaults, required, limit, expanded, metadata };

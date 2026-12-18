@@ -12,7 +12,6 @@ exec /usr/bin/ucode ${home}/guard.uc boot
 const helpers = ['io.uc','schema.uc','recovery.uc','guard.uc'];
 const sync = '/etc/init.d/pt-subscription-sync';
 const subscriptions = '/etc/config/podkop-tweaker-subs.json';
-const legacy = ['web-update','argon-css','subscriptions','podkop','tweaker','stubby'];
 const shared = '/var/lock/podkop-fragment.lock';
 
 function pending() {
@@ -24,7 +23,7 @@ function pending() {
 	if (raw == null) return null;
 	const ref = io.decode(raw);
 	assert(match(ref.id,/^[a-f0-9]{32}$/) && ref.dir === home + '/' + ref.id && match(ref.attempt,/^[a-f0-9]{32}$/) &&
-		match(ref.hash,/^[a-f0-9]{64}$/) && ref.slot in ['update','bridge','migration'] &&
+		match(ref.hash,/^[a-f0-9]{64}$/) && ref.slot in ['update','install'] &&
 		ref.phase in ['preparing','draining','writing']);
 	return ref;
 }
@@ -42,33 +41,20 @@ function writing(ref) {
 	phase(ref,'draining','writing');
 }
 
-function barriers(ref) {
-	const paths = [shared];
-	if (ref.slot !== 'update') {
-		push(paths,'/var/lock/podkop-fragment-wrapper.lock');
-		for (let key in legacy) push(paths,`/var/lock/podkop-tweaker-${key}.lock`);
-	}
-	return paths;
-}
-
 function block(ref) {
 	const job = pending();
 	assert(job?.id === ref.id && job.attempt === ref.attempt && job.phase === 'preparing');
-	for (let path in barriers(ref)) {
-		assert(fs.mkdir(path,0700),'Busy: ' + path);
-		try { io.exclusive(path+'/pt-switch',ref.attempt); }
-		catch (e) { fs.rmdir(path); die(e.message); }
-	}
+	assert(fs.mkdir(shared,0700),'Busy: ' + shared);
+	try { io.exclusive(shared+'/pt-switch',ref.attempt); }
+	catch (e) { fs.rmdir(shared); die(e.message); }
 	phase(ref,'preparing','draining');
 }
 
 function release(ref) {
-	for (let path in barriers(ref)) {
-		if (io.stat(path)?.type !== 'directory') continue;
-		const marker = path+'/pt-switch';
-		if (io.read(marker,64,true) !== ref.attempt) continue;
-		assert(fs.unlink(marker) && fs.rmdir(path),'Cannot release owned barrier: '+path);
-	}
+	if (io.stat(shared)?.type !== 'directory') return;
+	const marker = shared+'/pt-switch';
+	if (io.read(marker,64,true) !== ref.attempt) return;
+	assert(fs.unlink(marker) && fs.rmdir(shared),'Cannot release owned barrier: '+shared);
 }
 
 function parents(path, create) {
@@ -91,7 +77,7 @@ function read(path) {
 	if (!st) return { type:'absent' };
 	assert(st.uid === 0 && st.gid === 0 && st.nlink === 1, 'Unexpected file owner or link: ' + path);
 	if (st.type == 'link' || st.type == 'symlink') {
-		assert(match(path,/\/etc\/rc\.d\/[SK][0-9]{2}(pt-subscription-sync|podkop-fragment)$/), 'Unexpected link: ' + path);
+		assert(path === '/etc/rc.d/S98pt-subscription-sync', 'Unexpected link: ' + path);
 		const dest = assert(fs.readlink(path));
 		assert(dest === '../init.d/'+substr(fs.basename(path),3), 'Unexpected boot link');
 		return { type:'link', dest };
@@ -161,7 +147,7 @@ function publish(path,current,next) {
 	assert(same(read(path),next), 'Readback mismatch: ' + path);
 }
 
-// A confirmed migration can be followed by a reboot, a subscription refresh
+// A confirmed update can be followed by a reboot, a subscription refresh
 // or an explicit edit. Both receivers support this state. Pin the newer file
 // only for an explicit rewind, never for a failed or incomplete installation.
 function retainedState(ref) {
@@ -241,7 +227,7 @@ function protect(ref,slot,id) {
 }
 
 function arm(changes, meta, slot, id) {
-	assert(slot in ['update','bridge','migration'] && match(id,/^[a-f0-9]{32}$/));
+	assert(slot in ['update','install'] && match(id,/^[a-f0-9]{32}$/));
 	io.directory(home);
 	assert(!pending(), 'Unfinished installation: recovery required');
 	const ref = snap(home + '/' + id,changes,meta);
@@ -367,7 +353,7 @@ function idle() {
 
 // An explicit offline rewind is allowed only while verified code is current.
 function rewind(slot) {
-	assert(slot in ['bridge','migration','update']);
+	assert(slot in ['install','update']);
 	return io.locked('switch',() => {
 		assert(!pending(),'Installation in progress');
 		idle();

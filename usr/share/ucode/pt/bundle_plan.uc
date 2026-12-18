@@ -52,35 +52,13 @@ function sources() {
 	return { read, uci, subscriptions, seal, app, visible:argon.enabled(app) };
 }
 
-// Temporary v1 adapter: the retired classic "fragment" file is unrelated
-// to per-node Wrapper policy. Only split the native embedded option.
-function legacy(items) {
-	for (let name in wrapper.modes) assert(!exists(items,name), 'Unexpected v2 Wrapper item');
-	if (type(items.tweaker?.content) != 'string') return;
-	let app;
-	try { app = config.parse(items.tweaker.content); } catch (e) { return; }
-	const raw = app.settings?.[wrapper.option];
-	if (raw == null) return;
-	items.tweaker = { content:wrapper.withPolicy(items.tweaker.content,null) };
-	for (let name in wrapper.modes) items[name] = {};
-	return raw;
-}
-
-function extract(items, raw, target) {
-	const sections = items.podkop ? config.parse(items.podkop.content) : null;
-	// With Podkop but no subscription file, check destination bindings
-	// against the source connections as well as the future inventory.
-	const state = items.subs ? portable(items.subs.data) : sections ? target : {};
-	return wrapper.splitPolicy(raw,sections,state);
-}
-
 function decode(raw) {
 	assert(type(raw) == 'string' && length(raw) <= cap, 'Invalid bundle size');
 	const data = io.decode(raw);
-	assert(data?.format === format && (data.version === 1 || data.version === 2) &&
+	assert(data?.format === format && data.version === 2 &&
 		type(data.items) == 'object' && length(data.items) && length(data.items) <= 128,
-		'Invalid or unsupported bundle');
-	return { items:data.items, embedded:data.version === 1 ? legacy(data.items) : null };
+		'Invalid or unsupported bundle. Expected Bundle v2.');
+	return data;
 }
 
 function validateService(raw, podkop) {
@@ -230,9 +208,7 @@ function plan(p, data) {
 				const raw = src.read(path,config.JSON_MAX);
 				if (raw) active = io.decode(raw);
 			}
-			const policies = data.embedded != null ? extract(items,data.embedded,state) : items;
-			const r = ctx.rules = wrapper.prepare(policies,modes,src.app.settings?.[wrapper.option],sections,state,active,
-				data.embedded != null && !items.podkop && !items.subs);
+			const r = ctx.rules = wrapper.prepare(items,modes,src.app.settings?.[wrapper.option],sections,state,active);
 			review.conflicts = r.conflicts;
 			for (let n in modes) {
 				if (r.warnings[n]) warn(n,r.warnings[n]);

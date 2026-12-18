@@ -104,7 +104,7 @@ return view.extend({
 		const api = base + '/api', urls = {};
 		for (const [name, path] of Object.entries(page.actions)) urls[name] = api + '/' + path;
 		const PT = { version: info.version, csrf: L.env.token, urls, api, jobState, configPath: info.config_path,
-			hiddenItems: info.showArgon ? ['fragment'] : ['fragment','argon'] };
+			hiddenItems: info.showArgon ? [] : ['argon'] };
 		// LuCI attaches the returned view after render(). Bind only to this mounted view.
 		requestAnimationFrame(() => {
 			if (!root.isConnected) return;

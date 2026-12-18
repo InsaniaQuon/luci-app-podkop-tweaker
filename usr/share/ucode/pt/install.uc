@@ -44,7 +44,7 @@ function check(root, prior) {
 
 // The old manifest only establishes ownership of matching code. A default is
 // never a deletion target, and new paths must be unoccupied.
-function plan(root, prior, next, legacy) {
+function plan(root, prior, next) {
 	const changes = [], counts = { add:0, replace:0, remove:0, preserve:0 };
 	if (prior) check(root,prior);
 	for (let path, row in next.entries) {
@@ -56,11 +56,10 @@ function plan(root, prior, next, legacy) {
 			continue;
 		}
 		const old = prior?.entries[path];
-		if (legacy?.[path]) assert(!prior && recovery.same(before,legacy[path]), 'Legacy source changed: ' + path);
-		else if (old) assert(before.hash === old.sha256 && before.mode === old.mode, 'Source changed: ' + path);
+		if (old) assert(before.hash === old.sha256 && before.mode === old.mode, 'Source changed: ' + path);
 		else assert(before.type === 'absent', 'Unowned file at destination: ' + path);
 		if (recovery.same(before,after)) continue;
-		if (old || legacy?.[path]) counts.replace++;
+		if (old) counts.replace++;
 		else counts.add++;
 		push(changes,action);
 	}
@@ -95,8 +94,7 @@ function space(path,kib) {
 
 // A local, short-lived read-only session exercises the actual dispatcher,
 // independently of the caller's connection or any browser credentials.
-function probe(endpoint, group) {
-	assert(endpoint in ['app_version','bridge_status']);
+function probe() {
 	const bus = assert(connect(null,3));
 	let sid, failure, result;
 	try {
@@ -105,13 +103,13 @@ function probe(endpoint, group) {
 		const data = {ubus_rpc_session:sid};
 		bus.call('session','set',{ ...data, values:{ username:'pt-check', token:io.randomID()+io.randomID() } });
 		assert(!bus.error());
-		bus.call('session','grant',{ ...data, scope:'access-group', objects:[[group,'read']] });
+		bus.call('session','grant',{ ...data, scope:'access-group', objects:[['luci-app-podkop-tweaker-v5','read']] });
 		assert(!bus.error());
 		result = io.temporary('/tmp',dir => {
 			const path = dir+'/cookie';
 			io.exclusive(path,`Cookie: sysauth_http=${sid}\n`);
 			const reply = io.exec(['curl','--disable','-fs','--noproxy','*','--max-time','5','-H','@'+path,
-				'http://127.0.0.1/cgi-bin/luci/admin/services/podkop-tweaker/api/'+endpoint],7,8192);
+				'http://127.0.0.1/cgi-bin/luci/admin/services/podkop-tweaker/api/app_version'],7,8192);
 			assert(reply.success, 'LuCI endpoint unavailable');
 			return io.decode(reply.output);
 		});
@@ -129,7 +127,7 @@ function rpcReady(info) {
 }
 
 function live(info) {
-	const answer = probe('app_version','luci-app-podkop-tweaker-v5');
+	const answer = probe();
 	assert(answer?.version === info.version && answer.revision === info.revision && rpcReady(info),
 		'Live version or asset revision mismatch');
 }

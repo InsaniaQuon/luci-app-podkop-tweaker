@@ -4,27 +4,25 @@ import { mount } from './view.mjs';
 {
     const { get, post, el, posts, finishJob } = await mount('system-info');
     get('system_info').reply({
-        tweaker_version:'5.0.1', tweaker_latest:'5.0.0', tweaker_sha256:'ab'.repeat(32),
+        tweaker_version:'5.3.0', tweaker_latest:'5.2.0', tweaker_sha256:'ab'.repeat(32),
         tweaker_download_url:'https://example.test/previous.tar.gz'
     });
     const oldAction = el('tweaker-downgrade-btn');
     el('check-updates').click();
     await finishJob(post('check_updates'),{
-        tweaker_version:'5.0.1', tweaker_classic_version:'4.17.0',
+        tweaker_version:'5.3.0', tweaker_latest:'5.3.0',
         checks: { podkop:{update_available:false}, tweaker:{update_available:false} }
     });
-    const row = el('info-tweaker').innerHTML;
-    assert.match(row, /v5\.0\.1 .*Newer than repo v4\.17\.0/);
-    assert.doesNotMatch(row, /<button/);
-    assert.equal(el('update-status').textContent, 'Podkop: up to date  |  Tweaker: newer than repo');
+    assert.equal(el('info-tweaker').textContent,'v5.3.0');
+    assert.equal(el('update-status').textContent, 'Podkop: up to date  |  Tweaker: up to date');
     oldAction.click();
-    assert.deepEqual(posts,['check_updates'],'a previous offer cannot install the comparison version');
+    assert.deepEqual(posts,['check_updates'],'a previous offer cannot install an obsolete downgrade');
 }
 
 for (const downgrade of [false, true]) {
     let confirmed = false;
     const { get, post, el, requests, redirects, PT, posts } = await mount('system-info',{confirm:() => confirmed});
-    const target = downgrade ? '5.0.0' : '5.10.0';
+    const target = downgrade ? '5.2.0' : '5.10.0';
     const offer = {
         tweaker_version: '5.9.9', tweaker_latest: target,
         tweaker_download_url: `https://github.com/InsaniaQuon/luci-app-podkop-tweaker/releases/download/v${target}/luci-app-podkop-tweaker-v${target}.tar.gz`,
@@ -87,7 +85,7 @@ for (const downgrade of [false, true]) {
 {
     const {get,post,el,finishJob,posts,redirects} = await mount('system-info',{info:{showArgon:false}});
     const version = '3.2.1-r2';
-    get('system_info').reply({tweaker_version:'5.0.0',argon_theme_version:version,argon_theme_latest:version,argon_theme_update_available:true});
+    get('system_info').reply({tweaker_version:'5.2.0',argon_theme_version:version,argon_theme_latest:version,argon_theme_update_available:true});
     const button = el('argon-update-btn');
     button.click();
     const first = post('argon_theme_update');
@@ -109,7 +107,7 @@ for (const downgrade of [false, true]) {
 for (const verified of [false,true]) {
     const {get,post,el,finishJob,requests,posts} = await mount('system-info');
     const version = '1.14.6-pdk-r30';
-    get('system_info').reply({tweaker_version:'5.0.0',engine:{installed:true,version,arch:'test',flavor:'full',rollback_version:'1.14.6-pdk-r29'},
+    get('system_info').reply({tweaker_version:'5.2.0',engine:{installed:true,version,arch:'test',flavor:'full',rollback_version:'1.14.6-pdk-r29'},
         sing_box_tags:'podkop_slim,podkop_full',sing_box_features:'one,two'});
     assert.match(el('info-singbox').textContent,/engine, full/);
     assert.equal(el('info-sb-features').textContent,'one, two');

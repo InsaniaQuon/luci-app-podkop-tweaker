@@ -44,7 +44,7 @@ io.exclusive(live,json1);
 io.exclusive(live+'.auto-backup','preserve');
 io.exclusive('/etc/config/podkop-tweaker',"config settings 'settings'\n option show_argon_tab '0'\n");
 function review(items) {
-	const content = io.stringify({format:'podkop-tweaker-bundle',version:1,items});
+	const content = io.stringify({format:'podkop-tweaker-bundle',version:2,items});
 	const checked = api.preflight_bundle.run({content});
 	return { content, checked, revision:checked.revision };
 }

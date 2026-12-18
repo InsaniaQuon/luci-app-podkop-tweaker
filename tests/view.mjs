@@ -157,7 +157,7 @@ function clock() {
 }
 
 export async function mount(tab, opts={}) {
-    const info = { version:'5.0.0', revision:1, showArgon:true, ...opts.info };
+    const info = { version:'5.2.0', revision:2, showArgon:true, ...opts.info };
     const document = new Element('document'), window = new Element('window'), media = new Element('media');
     const requests = [], posts = [], images = [], downloads = [], redirects = [], store = new Map();
     const location = { href:`http://router.test/${tab}`, replace:url => redirects.push(url), reload:() => redirects.push('reload') };

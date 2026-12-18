@@ -34,30 +34,39 @@ jobs:
           artifact-ids: ${{ env.ARTIFACT_ID }}
           path: .test_tmp/publish
           digest-mismatch: error
-      - name: Verify the artifact and active classic bridge
+      - name: Verify the artifact and require a new release
         env:
           DIGEST: ${{ needs.test.outputs.digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           /usr/bin/python3 -B tools/roundtrip.py .test_tmp/publish --expect "$DIGEST"
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == v4.17.0 ]]
-      - name: Publish only the four verified files, leaving latest on 4.17.0
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fqx "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo 'Refusing to overwrite an existing release'
+            exit 1
+          fi
+      - name: Publish the four verified files as Latest
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          make_latest: 'false'
+          make_latest: 'true'
           fail_on_unmatched_files: true
           files: .test_tmp/publish/*
-      - name: Keep the v4.17.0 bridge and the last 2 other releases
+      - name: Verify Latest and published bytes, then keep two stable native releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ needs.test.outputs.digest }}
         shell: bash
         run: |
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == v4.17.0 ]]
-          tags="$(gh release list -L 50 --exclude-drafts --json tagName --jq '.[].tagName')"
-          remaining=2
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$GITHUB_REF_NAME" ]]
+          gh release download "$GITHUB_REF_NAME" --dir .test_tmp/published
+          /usr/bin/python3 -B tools/roundtrip.py .test_tmp/published --expect "$DIGEST"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"
+          grep -Fqx "$GITHUB_REF_NAME" <<< "$tags"
+          remaining=1
           while IFS= read -r tag; do
-            # Only the administrator retires the bridge release and its tag.
-            [[ -z "$tag" || "$tag" == v4.17.0 ]] && continue
+            [[ "$tag" =~ ^v5\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || continue
+            [[ "$tag" != "$GITHUB_REF_NAME" ]] || continue
             if (( remaining > 0 )); then
               remaining=$((remaining - 1))
               continue

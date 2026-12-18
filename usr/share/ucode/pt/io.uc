@@ -156,7 +156,7 @@ function locked(key, fn, sharedSwitch) {
 		guard.close();
 		die(`Busy: ${key}`);
 	}
-	// The generator and the 4.x editor also use this mkdir boundary.
+	// The generator and the JSON editor share this directory lock.
 	const shared = '/var/lock/podkop-fragment.lock';
 	if (key == 'singbox' && !fs.mkdir(shared, 0700)) {
 		guard.close();

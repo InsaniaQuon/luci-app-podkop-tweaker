@@ -23,7 +23,7 @@ const settings = "config settings 'settings'\n option show_argon_tab '0'\n # kee
 const saved = { tcp:true, record:false, delay:'123ms', rules:{'main:old':'fragment','main:green':'tlshello-6-98'} };
 const current = { tcp:false, record:true, delay:'333ms', rules:{'main!:fa-0':'podkop-engine','main:amber':'fragment'} };
 const state = { version:1, '.wrapper_aliases':{'main:old':'fa-0'}, '.sync_inventory':{boot:'foreign'},
-	main:[null,{binding_id:'fa-0',binding_key:bind.key(a),subscription_url:'https://offline.test/feed',custom:true}],
+	main:[null,{binding_id:'fa-0',binding_key:bind.key(a),subscription_url:'https://offline.test/feed',paused:true,custom:true}],
 	gone:[{proxy_name:'old',subscription_url:'https://gone.test/expired'}] };
 const encode = p => settings + ` option ${option} '${trim(io.stringify(p))}'\n`;
 const read = () => require('pt.outbound').policy(config.disk('podkop-tweaker').sections.settings[option]);
@@ -89,12 +89,9 @@ cycles(prefix + policyLine + ' \t\r\n', prefix);
 cycles(prefix + policyLine, prefix);
 cycles(prefix + policyLine + '  # keep inline\n' + tail, prefix + '\t  # keep inline\n' + tail);
 
-// Import changed settings from v1 without adopting its policy or consuming
-// the indentation of the next section, then check the new v2 export.
+// Import changed portable settings without consuming the next section's indentation.
 const imported = replace(settings,'unchanged','imported');
-const embedded = replace(encode(current),settings,imported) + tail;
-restore(review({content:io.stringify({format:'podkop-tweaker-bundle',version:1,
-	items:{tweaker:{content:embedded}}}),items:'tweaker'}));
+restore(review(request({tweaker:{content:imported+tail}},'tweaker')));
 assert(io.read(app,4096) === imported + policyLine + '\n' + tail);
 assert(io.decode(bundle.download({items:'tweaker'}).body).items.tweaker.content === imported + tail);
 io.publish(app,encode(saved),io.read(app,4096));
@@ -108,6 +105,7 @@ const full = io.decode(bundle.download({items:`tweaker,subs,podkop,${frag},${mas
 assert(!config.parse(full.items.tweaker.content).settings[option]);
 assert(full.items[frag].rules['main!:fa-0'] === 'fragment' && full.items[mask].rules['main:green'] === 'tlshello-6-98');
 assert(full.items.subs.data['.wrapper_aliases']['main:old'] === 'fa-0' && !full.items.subs.data['.sync_inventory']);
+assert(full.items.subs.data.main[1].paused === true);
 io.publish(app,encode(current),encode(saved));
 const only = review({content:policies.body,items:mask});
 assert(!only.v.conflicts && index(only.v.checks[mask].warning,'Repair') >= 0);
@@ -130,23 +128,20 @@ p = read();
 assert(p.tcp && !p.record && p.delay === '123ms' && p.rules['main!:fa-0'] === 'fragment' &&
 	!p.rules['main:amber'] && join(',',calls) === 'podkop');
 
-// A settings-only import preserves the policy. A legacy mask can be
-// restored without importing the old appearance or the classic global file.
+// A settings-only import preserves the policy. A mask-only restore requires
+// the connection fingerprint even for a known subscription binding.
 const tweaker = "config settings 'settings'\n option show_argon_tab '1'\n option keep 'new'\n";
 restore(review(request({tweaker:{content:tweaker}},'tweaker')));
 assert(read().rules['main!:fa-0'] === 'fragment' && config.disk('podkop-tweaker').sections.settings.keep === 'new');
-const old = { ...saved, mask_preset:'tlshello-0-len', rules:{'main!:fa-0':'mask'} };
-const legacy = {content:io.stringify({...full,version:1,items:{tweaker:{content:encode(old)},fragment:{content:'unrelated'}}}),items:mask};
-const check = review(legacy);
-assert(check.v.conflicts === 1 && join(',',check.v.available) === `tweaker,${frag},${mask}`);
+const item = {rules:{'main!:fa-0':'tlshello-0-len'},identities:{'main!:fa-0':null}};
+const noKey = review(request({[mask]:item},mask));
+assert(noKey.v.checks[mask].warning && restore(noKey).results[mask].unchanged);
+assert(read().rules['main!:fa-0'] === 'fragment');
+item.identities['main!:fa-0'] = full.items[frag].identities['main!:fa-0'];
+const check = review(request({[mask]:item},mask));
+assert(check.v.conflicts === 1 && join(',',check.v.available) === mask);
 restore({...check,replace:'1'});
 assert(read().rules['main!:fa-0'] === 'tlshello-0-len' && config.disk('podkop-tweaker').sections.settings.keep === 'new');
-const withBindings = {content:io.stringify({format:full.format,version:1,
-	items:{tweaker:{content:encode(saved)},subs:full.items.subs}}),items:frag};
-assert(review(withBindings).v.conflicts === 1);
-const withPodkop = {content:io.stringify({format:full.format,version:1,
-	items:{tweaker:{content:encode(old)},podkop:full.items.podkop}}),items:mask};
-assert(!review(withPodkop).v.checks[mask].warning);
 const other = replace(raw,b,'vless://different@two.test:443#green');
 io.publish(pod,other,raw);
 const mismatch = review({content:policies.body,items:mask});
@@ -164,10 +159,16 @@ const missing = review(request(selected));
 assert(missing.v.checks.stubby.warning && !missing.v.services.stubby);
 assert(restore(review(request(selected,'stubby'))).results.stubby.service === null);
 assert(fs.unlink(stub+'.auto-backup'));
-assert(!bundle.preflight({content:io.stringify({...full,version:3})}).ready);
+for (let version in [1,3,'2']) {
+	const req = {content:io.stringify({format:full.format,version,items:{tweaker:{content:settings}}}),items:'tweaker'};
+	assert(!bundle.preflight(req).ready);
+	reject(() => bundle.restore(req),'Expected Bundle v2');
+	assert(io.read(app,4096) === before);
+}
 for (let item in [{singbox:{content:'{"a":1,}'}},{stubby:{content:'invalid'}},
 	{'singbox-uci':{content:replace(service,'live','next')}},{[mask]:{rules:{bad:'unknown'},identities:{bad:null}}},
-	{subs:{data:{main:[{subscription_url:'bad'}]}}},{tweaker:{content:encode(saved)}}]) {
+	{subs:{data:{main:[{subscription_url:'bad'}]}}},{subs:{data:{main:[{paused:'false'}]}}},
+	{tweaker:{content:encode(saved)}}]) {
 	const req = request({...selected,...item});
 	const fail = bundle.preflight(req);
 	assert(!fail.ready && !bundle.restore({...req,revision:fail.revision,replace:'1'}).applied);
@@ -196,6 +197,7 @@ assert(join(',',calls) === 'schedule,stubby,observed,podkop',io.stringify(calls)
 assert(io.read(app+'.bundle-backup',4096) === before && io.read('/tmp/live.json',512) === initial);
 const seeded = bind.load().state;
 assert(seeded.main[1].custom && seeded.gone[0].subscription_url && seeded['.wrapper_aliases']['main:old'] === 'fa-0');
+assert(seeded.main[1].paused === true);
 assert(seeded['.sync_inventory'].owners.main[bind.key(a)] === 'fa-0' && seeded['.sync_inventory'].boot !== 'foreign');
 scheduleError = true;
 const partial = bundle.restore(review(request(selected,'subs')));
@@ -215,4 +217,4 @@ io.read = (path,cap,optional) => {
 };
 reject(() => bundle.download({items:'podkop,subs'}),'changed while reading');
 assert(changed && !io.stat('/var/lock/podkop-fragment.lock'));
-print('PASS: stable UCI round trips, v1 extraction, v2 policy isolation, offline preflight, stale sources, future paths, inventory, scheduling and restart order\n');
+print('PASS: stable UCI round trips, v2-only policy isolation, offline preflight, stale sources, future paths, inventory, scheduling and restart order\n');

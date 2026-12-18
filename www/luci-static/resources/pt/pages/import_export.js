@@ -630,8 +630,8 @@ function mount(PT) {
             var j = null;
             try { j = JSON.parse(t); } catch (e) { j = null; }
             if (j && j.format === 'podkop-tweaker-bundle') {
-                if (![1,2].includes(j.version) || !record(j.items) || !Object.keys(j.items).length || Object.keys(j.items).length > 128) {
-                    showNotice(importStatus,'Invalid or unsupported bundle.','error');
+                if (j.version !== 2 || !record(j.items) || !Object.keys(j.items).length || Object.keys(j.items).length > 128) {
+                    showNotice(importStatus,'Invalid or unsupported bundle. Expected Bundle v2.','error');
                     return;
                 }
                 openBundleReview(j, text);

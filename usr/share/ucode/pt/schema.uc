@@ -45,6 +45,7 @@ function subscriptions(state) {
 			if (exists(slot, 'subscription_url')) assert(slot.subscription_url === '' || http(slot.subscription_url));
 			if (exists(slot, 'proxy_name')) assert(type(slot.proxy_name) == 'string' && length(slot.proxy_name) <= 1024);
 			if (exists(slot, 'last_updated')) assert(type(slot.last_updated) == 'string');
+			if (exists(slot, 'paused')) assert(type(slot.paused) == 'bool', 'Invalid subscription pause flag');
 			if (exists(slot, 'binding_id') || exists(slot, 'binding_key')) {
 				assert(id(slot.binding_id) && !seen[slot.binding_id] && url(slot.binding_key), 'Invalid subscription binding');
 				seen[slot.binding_id] = true;

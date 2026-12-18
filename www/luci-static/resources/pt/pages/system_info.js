@@ -340,7 +340,7 @@ function mount(PT) {
     }
 
     function olderRepoVersion(data) {
-        const repo = data.tweaker_latest || data.tweaker_classic_version;
+        const repo = data.tweaker_latest;
         return repo && versionLt(repo, data.tweaker_version) ? repo : null;
     }
 
@@ -361,10 +361,6 @@ function mount(PT) {
             if (btn) { btn.disabled = webPending || !tweakerDownloadUrl; btn.addEventListener('click', function() { doUpdateTweaker(false); }); }
         } else if (older) {
             const notice = 'v' + PT.escapeHtml(ver) + ' <span class="ps-ver-outdated">(Newer than repo v' + PT.escapeHtml(older) + ')</span>';
-            if (!latest) {
-                cell.innerHTML = notice;
-                return;
-            }
             cell.innerHTML = notice +
                 ' <button class="btn cbi-button ps-downgrade-offset" id="ps-tweaker-downgrade-btn" style="font-size:12px;padding:2px 8px">Downgrade from Git</button>' +
                 '<span id="ps-tweaker-status" style="font-size:12px;margin-left:6px"></span>';

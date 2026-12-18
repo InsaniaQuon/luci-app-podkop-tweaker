@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mount } from './view.mjs';
 
 const versions = {
-    tweaker_version:'5.1.1',podkop_version:'0.7.24',argon_theme_version:'3.2.1-r1',
+    tweaker_version:'5.2.0',podkop_version:'0.7.24',argon_theme_version:'3.2.1-r1',
     engine:{installed:true,version:'1.14.6-pdk-r30',flavor:'slim',arch:'test'}
 };
 const offer = {...versions,argon_theme_latest:'3.2.2-r1',argon_theme_update_available:true};
@@ -112,7 +112,7 @@ for (const kind of ['check','install','conflict']) {
     assert.match(f.el('update-status').querySelector('summary').textContent,/Release check failed for all sources\. Installed versions/);
     assert.equal(f.el('update-status').querySelector('pre').textContent.match(/HTTP 403/g).length,4);
     assert.match(f.el('info-argon').textContent,/3\.2\.1-r1 .*3\.2\.2-r1 — stale/);
-    assert.match(f.el('info-tweaker').textContent,/5\.1\.1/);
+    assert.match(f.el('info-tweaker').textContent,/5\.2\.0/);
     assert(!f.el('sysinfo-table').querySelector('.btn'));
     f.el('refresh-info').click();
     f.get('system_info').reply({...offer,checks:{...checks,podkop:failures.podkop}});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mount } from './view.mjs';
 
-const current = '5.1.0', digest = 'bc'.repeat(32), limit = 2 ** 21;
+const current = '5.3.0', digest = 'bc'.repeat(32), limit = 2 ** 21;
 const archive = new File([new Uint8Array(limit-2),new Uint8Array([0,255])],'synthetic.tar.gz');
 const preview = {success:true,current_version:current,archive_version:current,digest,signature_verified:true,same_version:true,can_update:false};
 const page = () => mount('update',{info:{version:current}});
@@ -15,14 +15,14 @@ function drop(f,file=archive) {
     assert.deepEqual(f.posts,[]);
     for (const change of [{signature_verified:undefined},{signature_verified:'true'},{signature_verified:false},
         {digest:''},{digest:digest.toUpperCase()},{same_version:false},{can_update:true},
-        {archive_version:'4.17.0'},{current_version:'5.1.1'},{can_update:0}]) {
+        {archive_version:'4.17.0'},{current_version:'5.2.0'},{can_update:0}]) {
         drop(f);
         f.post('upload_update').reply({...preview,...change});
         assert.match(f.el('update-actions').textContent,/Invalid update preview/);
         assert.equal(f.document.getElementById('ps-apply-btn'),null);
     }
     drop(f);
-    f.post('upload_update').reply({...preview,archive_version:'5.0.9',same_version:false});
+    f.post('upload_update').reply({...preview,archive_version:'5.2.0',same_version:false});
     assert.match(f.el('update-actions').textContent,/older/);
     assert.equal(f.document.getElementById('ps-apply-btn'),null);
     assert.equal(f.el('archive-signature').textContent,'Verified');
@@ -40,7 +40,7 @@ function drop(f,file=archive) {
 }
 
 for (const reinstall of [false,true]) {
-    const f = await page(), target = reinstall ? current : '5.2.0';
+    const f = await page(), target = reinstall ? current : '5.4.0';
     const file = f.el('file-input');
     file.files = [archive];
     file.emit('change');
@@ -64,7 +64,7 @@ for (const reinstall of [false,true]) {
     await f.finishJob(apply,{success:true,restart_id:id,new_version:target});
     const proof = {id,state:'applied',ready:true,restarted:true,before:'41:500',instance:'41:501',
         command_exit_code:0,expected_version:target,installed_version:target};
-    for (const change of [{instance:proof.before},{installed_version:'5.0.0'},{expected_version:'5.9.0'},
+    for (const change of [{instance:proof.before},{installed_version:'5.2.0'},{expected_version:'5.9.0'},
         {id:'wrong'},{command_exit_code:1},{ready:false}]) {
         f.get('restart_status').reply({...proof,...change});
         assert.equal(f.redirects.length,0);

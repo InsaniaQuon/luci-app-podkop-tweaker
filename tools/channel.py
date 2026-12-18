@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v2.0.0 | Sign the offline manifest, then prepare the immutable four-file release."""
+"""v3.0.0 | Sign the offline manifest, then prepare the immutable native release."""
 import argparse
 import hashlib
 import json
@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import tarfile
 import tempfile
 
 import build
@@ -19,8 +18,12 @@ PUB = PIN / "usign.pub"
 INDEX = "channel.json"
 SIG = INDEX + ".sig"
 MODULES = "migrator.json"
-BRIDGE = "luci-app-podkop-tweaker-v4.17.0.tar.gz"
 NAMES = (build.NAME, MODULES, INDEX, SIG)
+# The 5.2.0 Git receiver validates this descriptor and sources before using
+# target. It never downloads the bridge asset.
+COMPAT = dict(version="4.17.0", name="luci-app-podkop-tweaker-v4.17.0.tar.gz", size=224485,
+              url=f"{DOWNLOAD}/v4.17.0/luci-app-podkop-tweaker-v4.17.0.tar.gz",
+              sha256="53ef6668b3f67c453c6cf4d74f2e8eeacce1fe1c433bc65e639f3491843d91bd")
 
 
 def canonical(obj):
@@ -34,42 +37,26 @@ def descriptor(name, version, raw, limit):
                 url=f"{DOWNLOAD}/v{version}/{name}")
 
 
-def classic(path):
-    match = re.fullmatch(r"luci-app-podkop-tweaker-v(4\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.tar\.gz", path.name)
-    if not match or path.is_symlink() or path.stat().st_size > 512000:
-        raise ValueError("Invalid 4.x release")
-    v = match[1]
-    if int(v.split(".")[1]) < 16:
-        raise ValueError("Unsupported migration source")
-    with tarfile.open(path, "r:gz") as tar:
-        ctrl = tar.extractfile("usr/lib/lua/luci/controller/podkop-tweaker.lua").read().decode()
-        if re.findall(r'^local APP_VERSION = "([^"]+)"$', ctrl, re.M) != [v]:
-            raise ValueError("4.x controller mismatch")
-        if v == "4.17.0":
-            bridge = tar.extractfile("usr/lib/lua/podkop-tweaker/bridge.lua").read().decode()
-            if "api_bridge_status" not in ctrl or "api_upgrade_to_5" not in ctrl or "tools/upgrade.uc" not in bridge:
-                raise ValueError("Missing bridge")
-    return dict(version=v, **descriptor(path.name, v, path.read_bytes(), 512000))
-
-
-def bundle(bridge, sources=()):
-    if bridge.name != BRIDGE or bridge.stat().st_size > 256000:
-        raise ValueError("Expected the Local-compatible 4.17.0 bridge")
-    prior = {}
-    for path in sources:
-        item = classic(path)
-        if item["version"] in ("4.16.0", "4.17.0") or item["version"] in prior or len(prior) >= 32:
-            raise ValueError("Duplicate or unexpected source")
-        prior[item["version"]] = item
+def bundle():
     app = build.payload()
     build.verify(app)
     modules = {Path(p).name: raw.decode() for p, (raw, _) in build.inventory().items()
                if p.startswith("usr/share/ucode/pt/")}
+    key = PUB.read_text().replace("\n", "\\n")
     if (len(modules) > 128 or not all(re.fullmatch(r"[a-z][a-z0-9_]{0,48}\.uc", n) for n in modules)
-            or PUB.read_text().replace("\n", "\\n") not in modules["channel.uc"]):
+            or key not in modules["channel.uc"] or not {"bootstrap.uc", "fresh.uc"} <= modules.keys()):
         raise ValueError("Unexpected module set or release key")
+    for name in ("legacy.uc", "migrate.uc"):
+        if not re.fullmatch(r"// [^\r\n]+\n?", modules[name]):
+            raise ValueError(f"Expected a reserved filename only: {name}")
+    loader = (build.ROOT / "tools/upgrade.uc").read_bytes()
+    url = f"https://raw.githubusercontent.com/{REPO}/v{build.VERSION}/tools/upgrade.uc"
+    commands = re.findall(r"^\(umask 077; .*\)$", (build.ROOT / "README.md").read_text(), re.M)
+    if (len(loader) > 32768 or key.encode() not in loader or len(commands) != 1
+            or url not in commands[0] or hashlib.sha256(loader).hexdigest() not in commands[0]):
+        raise ValueError("Check the Terminal command, version, launcher hash and release key")
     migrator = canonical(modules)
-    data = dict(format=1, channel="tweaker-5", bridge=classic(bridge), sources=prior,
+    data = dict(format=1, channel="tweaker-5", bridge=COMPAT, sources={},
                 migrator=descriptor(MODULES, build.VERSION, migrator, 1 << 20),
                 target=dict(version=build.VERSION, **descriptor(build.NAME, build.VERSION, app, build.LIMIT)))
     raw = canonical(data)
@@ -119,8 +106,8 @@ def manifest(scratch, usign, secret, prepare):
             print("Pinned public manifest signature:", build.comment(message))
 
 
-def sign(directory, bridge, sources, usign, secret):
-    expected = bundle(bridge, sources)
+def sign(directory, usign, secret):
+    expected = bundle()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if any(p.name != build.NAME for p in directory.iterdir()):
         raise ValueError("Use a fresh candidate directory")
@@ -139,17 +126,15 @@ if __name__ == "__main__":
     cli.add_argument("directory", nargs="?", type=Path)
     cli.add_argument("--prepare-manifest", action="store_true", help="Sign current sources and pin only the public signature")
     cli.add_argument("--scratch", required=True, type=Path)
-    cli.add_argument("--bridge", type=Path)
-    cli.add_argument("--source", action="append", type=Path, default=[])
     cli.add_argument("--usign", type=Path, required=True)
     cli.add_argument("--secret", type=Path, required=True)
     options = cli.parse_args()
     if options.prepare_manifest:
-        if options.directory or options.bridge or options.source:
-            cli.error("Prepare the manifest before selecting a release directory or bridge")
-    elif not options.directory or not options.bridge:
-        cli.error("Specify the release directory and --bridge")
+        if options.directory:
+            cli.error("Prepare the manifest before selecting a release directory")
+    elif not options.directory:
+        cli.error("Specify the release directory")
     check_secret(options.secret)
     manifest(options.scratch, options.usign, options.secret, options.prepare_manifest)
     if not options.prepare_manifest:
-        sign(options.directory, options.bridge, options.source, options.usign, options.secret)
+        sign(options.directory, options.usign, options.secret)

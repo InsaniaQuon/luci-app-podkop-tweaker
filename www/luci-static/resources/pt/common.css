@@ -156,6 +156,8 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-modal-content h3{margin:0 0 16px}
 .ps-modal .ps-modal-content h3{padding:0}
 .ps-modal-footer{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+:is(#ps-import-modal,#ps-export-modal) .ps-modal-footer,
+#ps-export-download-status:not(:empty){margin-block-start:16px}
 .ps-copy-panel{position:relative;min-width:0;margin:0 0 12px;border:1px solid var(--ps-border-strong);border-radius:6px;background:var(--ps-editor-bg)}
 .ps-copy-raised{background:var(--ps-bg-alt)}
 .ps-copy-inset{background:var(--ps-bg-inset)}
@@ -247,8 +249,9 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-sub-slot:nth-child(even of .ps-sub-slot),.ps-sub-slot:hover{background:var(--ps-bg-inset)}
 .ps-sub-slot:focus-within{box-shadow:inset 3px 0 var(--ps-primary)}
 .ps-sub-slot:last-child{border-bottom:none}
-.ps-sub-unresolved{display:grid;grid-template-columns:minmax(0,clamp(12rem,27%,24rem)) max-content;align-items:center;gap:8px;padding-block:6px;font-size:13px}
+.ps-sub-unresolved{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-block:6px;font-size:13px}
 .ps-sub-unresolved>span{white-space:normal;overflow-wrap:anywhere}
+.ps-sub-paused{color:var(--ps-text-muted);font-size:var(--ps-note);font-weight:650}
 .ps-sub-slot-info{display:flex;align-items:baseline;gap:6px;margin-bottom:6px;flex-wrap:wrap;overflow-wrap:anywhere}
 .ps-sub-slot-num{font-weight:700;color:var(--ps-text-dim);font-size:13px}
 .ps-sub-slot-name{font-weight:600;font-size:14px;color:var(--ps-text)}
@@ -430,6 +433,7 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
 .ps-appearance-actions{margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .ps-appearance-description{font-size:13px;color:var(--ps-text-dim);margin:12px 0 16px}
 .ps-appearance-help{font-size:12px;color:var(--ps-text-muted);margin:0}
+#cbi-podkop-tweaker .ps-appearance-actions + .ps-appearance-help{margin-top:16px}
 .ps-status-color-header{display:flex;align-items:center;gap:16px;margin-top:24px;flex-wrap:wrap}
 .ps-status-color-header h4{margin:0;padding:0}
 .ps-color-grid{max-width:800px;margin-top:16px;font-size:13px}
@@ -545,21 +549,21 @@ editor (--ps-editor-bg). All text, borders and status colors are semantic.
     /* A marker, never part of the text copied or exported. Dynamic status
        renderers supply a semantic variable rather than a fixed RGB value. */
     & :is(.ps-status-ok,.ps-status-updated,.ps-status-failed,.ps-ver-outdated,.ps-mask-applied,
-        .ps-chain-ok,.ps-chain-fail,.is-ok,.is-fail,.ps-color-sample span,.ps-check-note:not(.is-neutral),
+        .is-ok,.is-fail,.ps-color-sample span,.ps-check-note:not(.is-neutral),
         :is(span,b,strong,td,div,p):is([style*="var(--ps-success)"],[style*="var(--ps-error)"],[style*="var(--ps-warning)"])
     ):not(.ps-status-text,.ps-line-numbers span,:empty) {
         color:var(--ps-text)!important; font-weight:650!important;
         &:is(.ps-color-sample span) { color:inherit!important }
-        &:is(.ps-status-failed,.ps-chain-fail,.is-fail,[style*="var(--ps-error)"]) { --tone:var(--ps-error) }
+        &:is(.ps-status-failed,.is-fail,[style*="var(--ps-error)"]) { --tone:var(--ps-error) }
         &:is(.ps-ver-outdated,.ps-check-note,[style*="var(--ps-warning)"]) { --tone:var(--ps-warning) }
         &::before {
             content:""; display:inline-block; background:var(--tone,var(--ps-success));
             width:.64em; height:.64em; margin-right:.45em; border-radius:50%; vertical-align:.05em
         }
     }
-    /* Status markers must not shift the columns of the ASCII DNS diagram. */
-    & .ps-chain-line { position:relative }
-    & .ps-chain-line:is(.ps-chain-ok,.ps-chain-fail)::before { position:absolute; left:-.9em; top:calc(.5lh - .32em) }
+    /* Colour the tested paths, including their ASCII connectors. */
+    & .ps-chain-ok { color:var(--ps-success); font-weight:600 }
+    & .ps-chain-fail { color:var(--ps-error); font-weight:600 }
 
     & :is(.btn:not(.ps-sysinfo-table .btn,[data-action="refresh"]),input[type="text"],input[type="color"],select) {
         box-sizing:border-box; height:var(--ps-control)!important; max-width:100%;

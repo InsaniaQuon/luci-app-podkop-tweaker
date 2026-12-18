@@ -74,7 +74,7 @@ const checked = (chosen,services={},changes={}) => ({
     assert.match(summary.textContent,/\/etc\/config\/stubby/);
     assert.doesNotMatch(summary.textContent,/fixture-active|sing-box/);
     el('import-cancel').click();
-    review({format:'podkop-tweaker-bundle',version:1,items:{podkop:{},'singbox-uci':{},singbox:{}}});
+    review({format:'podkop-tweaker-bundle',version:2,items:{podkop:{},'singbox-uci':{},singbox:{}}});
     assert(el('import-confirm').disabled);
     post('preflight_bundle').reply(checked(['podkop','singbox-uci','singbox'],{podkop:'podkop','singbox-uci':'podkop',singbox:'podkop'}));
     assert(!summary.textContent.includes(path));
@@ -99,8 +99,9 @@ const checked = (chosen,services={},changes={}) => ({
 
 {
     const {el,post,tick,posts} = await page();
-    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:1,items:{tweaker:{content:'synthetic'}}});
-    el('import-file').files = [{name:'legacy.json',size:text.length,text}];
+    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:2,
+        items:{tweaker:{content:'synthetic'},'wrapper-fragment':{},'wrapper-finalmask':{}}});
+    el('import-file').files = [{name:'bundle.json',size:text.length,text}];
     el('import-file').emit('change');
     el('import-open').click();
     const stale = post('preflight_bundle');
@@ -140,9 +141,11 @@ const checked = (chosen,services={},changes={}) => ({
         el('import-file').emit('change');
         el('import-open').click();
     }
-    open(3);
-    assert.match(el('import-status').textContent,/unsupported/);
-    assert.deepEqual(posts,[]);
+    for (const version of [1,3,'2']) {
+        open(version);
+        assert.match(el('import-status').textContent,/unsupported.*Bundle v2/);
+        assert.deepEqual(posts,[]);
+    }
     open(2);
     const services = Object.fromEntries(names.slice(1).map(n=>[n,'podkop']));
     const response = checked(names,services);
@@ -165,8 +168,8 @@ const checked = (chosen,services={},changes={}) => ({
 
 for (const mode of ['partial','missing','closed']) {
     const {el,get,post,posts,requests,tick} = await page();
-    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:1,
-        items:{argon:{},fragment:{},singbox:{content:'{}'},'singbox-uci':{},tweaker:{},future:{}}});
+    const text = JSON.stringify({format:'podkop-tweaker-bundle',version:2,
+        items:{argon:{},singbox:{content:'{}'},'singbox-uci':{},tweaker:{},future:{}}});
     const file = el('import-file');
     file.files = [{name:'fixture.json',size:text.length,text}];
     file.emit('change');
@@ -190,21 +193,22 @@ for (const mode of ['partial','missing','closed']) {
         const ack = {success:true,restarting:true,verification_required:true,previous_running:true,
             previous_identity_known:true,previous_instance:'17:500'};
         const applied = {ok:true,applied:true,restart:ack};
-        req.reply({success:false,partial:true,applied:true,skipped:['argon','fragment'],
+        req.reply({success:false,partial:true,applied:true,skipped:['argon','future'],
             results:{singbox:applied,'singbox-uci':applied,tweaker:{ok:false,error:'Synthetic conflict'}}});
         assert(file.disabled);
         tick(2000);
         assert.equal(requests.filter(r => r.action === 'singbox_service_status').length,1);
         get('singbox_service_status').reply({running:true,pid:'17',instance:'17:501'});
         assert(!file.disabled);
-        assert.match(el('import-status').textContent,/partially applied: 2 accepted, 1 failed, 0 skipped.*confirmed/);
+        assert.match(el('import-status').textContent,/partially applied: 2 accepted, 1 failed, 1 skipped.*confirmed/);
         if (mode === 'closed') assert.equal(el('import-modal').style.display,'none');
         else {
             assert.equal(el('import-results').querySelectorAll('.is-ok').length,2);
             assert.match(el('import-results').textContent,/Synthetic conflict/);
-            assert.doesNotMatch(el('import-results').textContent,/fragment|argon/i);
+            assert.match(el('import-results').textContent,/skipped: future/);
+            assert.doesNotMatch(el('import-results').textContent,/argon/i);
         }
     }
     assert.deepEqual(posts,['preflight_bundle','import_bundle']);
 }
-console.log('PASS: export reporting, v1/v2 reviews, stale checks, explicit replacement, incomplete results and shared restart verification');
+console.log('PASS: export reporting, v2-only reviews, stale checks, explicit replacement, incomplete results and shared restart verification');

@@ -183,7 +183,7 @@ function markup(info, html) {
                 <div><span class="ps-color-sample-warning" id="ps-color-preview-warning-dark">Update available</span><p class="ps-color-metric" id="ps-color-contrast-warning-dark"></p></div>
             </div>
         </div>
-        <p class="ps-appearance-help">Ratios compare each marker color with the plain and tinted preview backgrounds. Status text uses the regular text color.</p>
+        <p class="ps-appearance-help">Ratios compare each marker color with the plain and tinted preview backgrounds. The DNS Chain diagram uses these colors for tested paths.</p>
 
         <div class="ps-appearance-preview">
             <strong>Live preview</strong>

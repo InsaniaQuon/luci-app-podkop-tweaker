@@ -6,7 +6,7 @@ for (const tab of tabs) {
     const {root,document,posts} = await mount(tab);
     assert.deepEqual(root.querySelectorAll('.cbi-tabmenu a').map(a => a.href.split('/').pop()),tabs);
     assert.equal(root.querySelector('li.cbi-tab a').href,`/admin/services/podkop-tweaker/${tab}`);
-    assert.equal(document.head.querySelector('link').href,'/static/pt/common.css?v=5.0.0-1');
+    assert.equal(document.head.querySelector('link').href,'/static/pt/common.css?v=5.2.0-2');
     assert.deepEqual(posts,[],`opening ${tab} must be read-only`);
 }
 await assert.rejects(mount('missing'),/Unavailable tab/);
@@ -14,10 +14,10 @@ await assert.rejects(mount('about',{info:{version:'4.17.0'}}),/Cannot identify/)
 await assert.rejects(mount('import-export',{backups:{error:true}}),/backup metadata/);
 assert.deepEqual((await mount('argon',{info:{showArgon:false}})).redirects,['/admin/services/podkop-tweaker/config']);
 assert.deepEqual((await mount('config',{detached:true})).requests,[]);
-const {PT,post,get,el,root} = await mount('about',{info:{showArgon:false},liveVersion:'5.0.1'});
+const {PT,post,get,el,root} = await mount('about',{info:{showArgon:false},liveVersion:'5.3.0'});
 assert.equal(root.querySelectorAll('.cbi-tabmenu a').length,9);
 assert(el('stale-banner').classList.contains('ps-stale-visible'));
-assert.match(root.textContent,/Podkop Tweaker v5\.0\.0/);
+assert.match(root.textContent,/Podkop Tweaker v5\.2\.0/);
 
 const payload = {success:false,error:'Synthetic failure',applied:true,unknown:true,partial:true,
     details:'diagnostic\n'.repeat(100),phase:'cleanup',resume_available:true,
@@ -51,7 +51,7 @@ for (const end of ['onabort','ontimeout','onerror']) {
     PT.getJson(PT.urls.appVersion,(...args) => replies.push(args));
     const req = get('app_version');
     req[end]();
-    req.reply({version:'5.0.1'});
+    req.reply({version:'5.3.0'});
     assert.equal(replies.length,1);
     assert.equal(replies[0][0],null);
     assert.equal(replies[0][1],0);

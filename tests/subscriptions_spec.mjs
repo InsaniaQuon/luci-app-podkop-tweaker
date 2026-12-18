@@ -24,7 +24,7 @@ const page = () => mount('subscriptions');
     assert.equal(el('sub-url').value,other);
     el('sub-cancel').click();
     assert.equal(el('sub-url').value,'');
-    content.querySelector('.ps-sub-unresolved button').click();
+    content.querySelector('.ps-sub-unresolved .ps-sub-btn-detach').click();
     const detach = post('subscription_detach');
     assert.equal(detach.form.get('previous_url'),saved);
     assert.equal(detach.form.get('unresolved'),'1');
@@ -146,8 +146,16 @@ for (const order of ['settings-first','log-first','user-first']) {
     get('subscription_state').reply({sections:[{name:'removed',slots:{},slot_count:0,unresolved:[record]}]});
     const content = el('subs-content');
     assert(!content.querySelector('test'));
-    assert.equal(content.querySelectorAll('button').length,1);
-    content.querySelector('button').click();
+    assert.equal(content.querySelectorAll('button').length,2);
+    content.querySelector('.ps-sub-btn-pause').click();
+    const pause = post('subscription_pause');
+    assert.equal(pause.form.get('unresolved'),'1');
+    assert.equal(pause.form.get('previous_binding'),record.binding);
+    assert.equal(pause.form.get('index'),'4');
+    pause.reply({success:true,paused:true});
+    get('subscription_state').reply({sections:[{name:'removed',slots:[],unresolved:[{...record,paused:true}]}]});
+    assert.equal(content.querySelector('.ps-sub-btn-pause').textContent,'Resume');
+    content.querySelector('.ps-sub-btn-detach').click();
     const detach = post('subscription_detach');
     assert.equal(detach.form.get('unresolved'),'1');
     assert.equal(detach.form.get('index'),'4');
@@ -157,6 +165,63 @@ for (const order of ['settings-first','log-first','user-first']) {
     get('subscription_state').reply({section_count:0,sections:{}});
     assert.match(content.textContent,/No proxy sections/);
     assert.match(el('global-status').textContent,/proxy link retained/);
+}
+{
+    const {get,post,el,posts,PT,finishJob} = await page();
+    const content = el('subs-content'), button = action => content.querySelector('.ps-sub-btn-'+action);
+    const paused = {sections:[{...section,slots:[{index:0,proxy,subscription:{...subscription,paused:true}}]}]};
+    get('subscription_state').reply(state);
+    assert.equal(button('pause').textContent,'Pause');
+    button('pause').click();
+    button('pause').click();
+    const pause = post('subscription_pause');
+    assert.deepEqual(Object.fromEntries(pause.form),{...owner,token:PT.csrf,paused:'1'});
+    el('subs-refresh').click();
+    const stale = get('subscription_state');
+    pause.reply({success:true,paused:true});
+    assert(button('update').disabled && el('subs-update-all').disabled);
+    get('subscription_state').reply(paused);
+    stale.reply(state);
+    assert.equal(button('pause').textContent,'Resume');
+    assert.match(content.textContent,/Updates paused/);
+    assert(!button('update') && !button('change') && !button('detach').disabled);
+    assert.doesNotMatch(content.innerHTML,/vless|one\?a/);
+    el('subs-update-all').click();
+    await finishJob(post('update_all_subs'),{success:true,paused:1,failed:0,updated:0,unchanged:0,skipped:0});
+    get('subscription_state').reply(paused);
+    assert.match(el('global-status').textContent,/1 paused/);
+    assert.doesNotMatch(el('global-status').textContent,/Partial|Update failed/);
+    button('pause').click();
+    const resume = post('subscription_pause');
+    assert.deepEqual(Object.fromEntries(resume.form),{...owner,token:PT.csrf,paused:'0'});
+    resume.reply({success:true,paused:false});
+    get('subscription_state').reply(state);
+    assert.equal(button('pause').textContent,'Pause');
+    assert(!button('update').disabled);
+    assert.deepEqual(posts,['subscription_pause','update_all_subs','subscription_pause']);
+    button('update').click();
+    await finishJob(post('subscription_attach'),{success:false,paused:1,applied:false,error:'Updates paused.'},'failed');
+    get('subscription_state').reply(paused);
+    assert.match(el('global-status').textContent,/Resume/);
+}
+for (const outcome of ['timeout','mismatch']) {
+    const {get,post,el,posts} = await page();
+    get('subscription_state').reply(state);
+    const pause = () => el('subs-content').querySelector('.ps-sub-btn-pause');
+    pause().click();
+    const req = post('subscription_pause');
+    if (outcome === 'timeout') req.ontimeout();
+    else req.reply({success:true,paused:false});
+    get('subscription_state').reply(state);
+    pause().click(); el('subs-update-all').click();
+    assert.match(el('global-status').textContent,/unknown/i);
+    assert.deepEqual(posts,['subscription_pause']);
+}
+{
+    const {get,el} = await page();
+    get('subscription_state').reply({sections:[{...section,slots:[{index:0,proxy,subscription:{...subscription,paused:'0'}}]}]});
+    assert.match(el('subs-error').textContent,/Invalid response/);
+    assert(!el('subs-content').querySelector('.ps-sub-btn-pause'));
 }
 {
     const {get,post,el,PT} = await page();
@@ -192,4 +257,4 @@ for (const order of ['settings-first','log-first','user-first']) {
     assert.match(el('auto-status').textContent,/fixture unavailable/);
     assert(!el('auto-status').querySelector('html'));
 }
-console.log('PASS: masked feeds, exact slot ownership, busy refresh, lost Detach ACK, removed sections, log-only save and stale reads');
+console.log('PASS: masked feeds, exact ownership, pause/resume, lost replies, removed sections, log-only save and stale reads');

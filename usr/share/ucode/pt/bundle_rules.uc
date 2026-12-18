@@ -37,13 +37,6 @@ function splitPolicy(raw, sections, state) {
 	const p = out.policy(raw);
 	out.translate(p,state);
 	const ids = sections ? identities(sections,state) : {};
-	// A v1 export may carry the subscription bindings but omit Podkop.
-	// Require the same binding and unique key in the destination inventory.
-	if (!sections) for (let section, slots in state) {
-		if (type(slots) != 'array') continue;
-		for (let slot in slots) if (slot?.binding_id)
-			ids[`${section}!:${slot.binding_id}`] = fingerprint(section,slot.binding_key);
-	}
 	const items = {
 		[fragment]:{ tcp:p.tcp, record:p.record, delay:p.delay, rules:{}, identities:{} },
 		[mask]:{ rules:{}, identities:{} }
@@ -72,7 +65,7 @@ function checked(name, item) {
 	return p;
 }
 
-function prepare(items, selected, raw, sections, state, active, settingsOnly) {
+function prepare(items, selected, raw, sections, state, active) {
 	const p = out.policy(raw), ids = identities(sections,state);
 	out.translate(p,state);
 	const current = { ...p.rules };
@@ -87,10 +80,7 @@ function prepare(items, selected, raw, sections, state, active, settingsOnly) {
 			assert(!exists(assignments,id), 'Conflicting Wrapper assignments');
 			assignments[id] = true;
 			const identity = item.identities[id], row = live[id];
-			// Old settings-only archives have no connection fingerprint. A
-			// verified binding ID can still resolve; a display name cannot.
-			const bound = settingsOnly && !identity && index(id,'!:') > 0;
-			if (!ids[id] || (!bound && identity !== ids[id]) ||
+			if (!ids[id] || identity !== ids[id] ||
 			    (row && !row.missing && (!row.eligible || (row.mask && !row.preset)))) {
 				skipped++;
 				continue;

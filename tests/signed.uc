@@ -8,7 +8,7 @@ for (let bad in [[raw+' ',signature],[raw,substr(signature,0,-8)]]) {
 	try { channel.verify(bad[0],bad[1],app.version); } catch (e) { error = e.message; }
 	assert(error === 'Tweaker index signature verification failed','Unexpected signature result');
 }
-for (let a in [data.target,data.bridge,data.migrator]) {
+for (let a in [data.target,data.migrator]) {
 	const bytes = io.read(a.name,a.size);
 	assert(bytes && length(bytes) === a.size && io.sha256(bytes) === a.sha256,'Release data mismatch');
 }
@@ -30,6 +30,12 @@ refuse(message, 'Missing archive signature');
 refuse(replace(local.raw,sig,'bad'), 'Invalid archive signature');
 refuse(replace(local.raw,sig,sig+'!'), 'Invalid archive signature');
 const failure = 'Archive signature verification failed';
+// An authenticated index and exact digest cannot substitute for a successful
+// manifest verifier. Model an unavailable verifier after the index check.
+const exec = io.exec;
+io.exec = (args, seconds, cap) => args[0] === '/usr/bin/usign' ? {unknown:true} : exec(args, seconds, cap);
+reject(() => update.candidate(content,data.target.sha256,app.version,true,{}),failure);
+io.exec = exec;
 refuse(replace(local.raw,sig,substr(sig,0,40)+(substr(sig,40,1)==='A'?'B':'A')+substr(sig,41)),failure);
 refuse(replace(local.raw,local.data.files[0].sha256,io.sha256('changed')),failure);
 refuse(replace(local.raw,`"revision":${app.revision}`,`"revision":${app.revision===1?2:1}`),failure);
@@ -43,7 +49,5 @@ io.temporary('/tmp',dir => {
 		assert(io.exec(['/usr/bin/usign',...args],5,1024).success);
 	refuse(replace(local.raw,sig,split(io.read(proof,1024),'\n')[1]),failure);
 });
-const legacy = require('pt.legacy');
-const bridge = legacy.unpack(io.read(data.bridge.name,data.bridge.size),data.bridge);
-assert(legacy.identity(bridge[legacy.ctrl]) === legacy.bridge);
-print('PASS: OpenWrt usign for index and Local Reinstall; missing, malformed, altered and foreign signatures rejected; exact migrator, app and bridge\n');
+assert(!exists(data,'bridge') && !exists(data,'sources'));
+print('PASS: OpenWrt usign for index, Git and Local archives; missing, malformed, altered and foreign signatures rejected; exact bootstrap and app\n');
